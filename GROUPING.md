@@ -9,7 +9,7 @@ Grouping is based on two factors
 * The time between pieces of content
 * The distance between their locations
 
-GroupMachine processes the content in chronological order. Content is kept in the same group while it remains within the configured time and distance limits. When either limit is exceeded, a new group is started.
+GroupMachine processes the content in chronological order. Content is kept in the same group while it remains within the configured time and distance limits. When either limit is reached, a new group is started.
 
 The default limits are 48 hours and 10 km. This means that content taken less than two days apart and within 10 km will normally belong to the same group.
 
@@ -28,9 +28,9 @@ When information is missing or invalid, GroupMachine can use information from ot
 
 For example, if several photos were taken at the same location and one of them has no GPS information, GroupMachine can use the location of the surrounding photos to estimate where it was taken.
 
-If no usable date or time is available in the media metadata, GroupMachine falls back to the file's created and modified timestamps, using whichever is earliest.
+If no usable date or time is available in the media metadata, GroupMachine falls back to the file's created and modified timestamps, using whichever is earliest. Bear in mind that some video tools write a date that would be completely impossible, so anything before 1990 is treated as unusable.
 
-These estimates are intended to keep related content together. They cannot account for movement that happened between two photos, so an inferred location may not always represent the exact place where a particular photo or video was taken.
+These estimates are intended to keep related content together. They cannot account for movement that happened between two photos, so an inferred location may not always represent the exact place where a particular photo or video was taken. For example, if you take photos while travelling by train, the inferred locations won't show where you were along the route.
 
 ## How albums are formed
 
@@ -41,6 +41,16 @@ A new album is created when the content moves beyond either the configured time 
 For example, imagine a holiday where you spend two days in London, travel to Bath, spend a day there, and then return to London. The changes in location and the time spent between them can result in separate albums rather than putting the entire holiday into one large folder.
 
 The exact result depends on the timestamps and locations available in the media and the configured grouping limits.
+
+## Duplicates within an album
+
+After the albums are formed, GroupMachine looks for files in the same album that are identical copies of each other, even if their names differ (for example `IMG_1234.JPG` and `IMG_1234 (1).JPG`). 
+
+Only files of the same size are compared, and identical copies are found by their SHA hash. For each set of identical files, the one with the shortest file name is kept - so `IMG_1234.JPG` is kept over both `IMG_1234 (1).JPG` and `IMG_1234 - copy.JPG`. If two names are the same length, the earlier file by date is kept.
+
+Duplicate files will never be deleted and are just left out of the run. This means that even with `-m` (`--move`) they will remain in the source folder. Since accuracy is essential, the SHA algorithm is always used, irrespective of the `-ha` option. 
+
+Use `-nd` (`--no-duplicate`) to turn this feature off.
 
 ## Choosing the right distance
 

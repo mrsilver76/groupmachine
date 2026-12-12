@@ -14,18 +14,21 @@
  * GNU General Public License for more details.
  *
  * You should have received a copy of the GNU General Public License
- * along with this Options.  If not, see <https://www.gnu.org/licenses/>.
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
 namespace GroupMachine
 {
+    /// <summary>
+    /// Formats version numbers for display.
+    /// </summary>
     internal sealed class VersionHelper
     {
         /// <summary>
-        /// Given a .NET Version object, outputs the version in a semantic version format.
-        /// If the build number is greater than 0, it appends "(dev build X)" to the version string.
+        /// Formats a version as major.minor.revision, adding "(dev build X)" when the build number is above 0.
         /// </summary>
-        /// <returns></returns>
+        /// <param name="netVersion">The .NET version to format, or null if there is none.</param>
+        /// <returns>The version as major.minor.revision, or "0.0.0" if netVersion is null.</returns>
         public static string OutputVersion(Version? netVersion)
         {
             if (netVersion == null)
@@ -34,7 +37,9 @@ namespace GroupMachine
             // Use major.minor.revision from version, defaulting patch to 0 if missing
             int major = netVersion.Major;
             int minor = netVersion.Minor;
-            int revision = netVersion.Revision >= 0 ? netVersion.Revision : 0;
+            int revision = netVersion.Revision;
+            if (revision < 0)
+                revision = 0;
 
             // Build the base semantic version string
             string result = $"{major}.{minor}.{revision}";

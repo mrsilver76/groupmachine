@@ -1,6 +1,6 @@
 ﻿/*
  * GroupMachine - Groups photos and videos into albums (folders) based on time & location changes.
- * Copyright (c) 2025-2026 Richard Lawrence
+ * Copyright (c) 2025 Richard Lawrence
  * http://github.com/mrsilver76/groupmachine/
  *
  * This program is free software: you can redistribute it and/or modify
@@ -14,7 +14,7 @@
  * GNU General Public License for more details.
  *
  * You should have received a copy of the GNU General Public License
- * along with this Options.  If not, see <https://www.gnu.org/licenses/>.
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
 using System.Globalization;
@@ -23,32 +23,44 @@ using System.Text.RegularExpressions;
 namespace GroupMachine
 {
     /// <summary>
-    /// Provides date parsing and template application functionality.
+    /// Parses date arguments and applies album name templates.
     /// </summary>
-    internal sealed class DateHelper
+    internal sealed partial class DateHelper
     {
-        static readonly char[] InvalidFileNameChars = Path.GetInvalidFileNameChars();
-        static readonly HashSet<string> ReservedNames = new(StringComparer.OrdinalIgnoreCase)
+        /// <summary>Characters that the operating system does not allow in a file or folder name.</summary>
+        private static readonly char[] InvalidFileNameChars = Path.GetInvalidFileNameChars();
+
+        /// <summary>A list of reserved file names on Windows. We cannot use these as album names.</summary>
+        private static readonly HashSet<string> ReservedNames = new(StringComparer.OrdinalIgnoreCase)
         {
          "CON", "PRN", "AUX", "NUL",
          "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
          "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
         };
-		private static readonly char[] PathSeparator = ['/'];
+        /// <summary>Characters that split a template or an expanded date format into folder levels.</summary>
+        private static readonly char[] PathSeparators = GetPathSeparators();
+
+        /// <summary>Returns the characters that separate folder levels on this operating system.</summary>
+        private static char[] GetPathSeparators()
+        {
+            if (OperatingSystem.IsWindows())
+                return ['/', '\\'];
+            return ['/'];
+        }
 
         /// <summary>
         /// Tries to parse a date string in ISO 8601 format.
         /// </summary>
-        /// <param name="input"></param>
-        /// <param name="result"></param>
-        /// <returns></returns>
+        /// <param name="input">The text to parse, for example 2025-03-15 or 2025-03-15 14:30:00.</param>
+        /// <param name="result">The parsed date and time, if the text was valid.</param>
+        /// <returns>True if the text was a valid ISO 8601 date.</returns>
         public static bool TryParseIso8601(string input, out DateTime result)
         {
             string[] formats = [ "yyyy-MM-dd",
-                "yyyy-MM-dd HH:mm",
-                "yyyy-MM-dd HH:mm:ss",
-                "yyyy-MM-ddTHH:mm",
-                "yyyy-MM-ddTHH:mm:ss" ];
+                                 "yyyy-MM-dd HH:mm",
+                                 "yyyy-MM-dd HH:mm:ss",
+                                 "yyyy-MM-ddTHH:mm",
+                                 "yyyy-MM-ddTHH:mm:ss" ];
 
             return DateTime.TryParseExact(input, formats, CultureInfo.InvariantCulture, DateTimeStyles.None, out result);
         }
@@ -63,9 +75,9 @@ namespace GroupMachine
         {
             if (string.Equals(input, "last", StringComparison.OrdinalIgnoreCase))
             {
-                // Use global Options.LastProcessedTimestamp if defined
+                // Use the last processed timestamp if there is one
                 result = Globals.LastProcessedTimestamp;
-                return true; // "last" is always considered valid even if timestamp is null
+                return true;  // "last" is always considered valid even if timestamp is null
             }
 
             if (TryParseIso8601(input, out var parsed))
@@ -80,10 +92,10 @@ namespace GroupMachine
         }
 
         /// <summary>
-        /// Checks if the provided date format is valid.
+        /// Returns whether the format can be applied to a date.
         /// </summary>
-        /// <param name="format"></param>
-        /// <returns>True if the date format is valid</returns>
+        /// <param name="format">The .NET date format to check.</param>
+        /// <returns>True if the format is not empty and can be applied to a date.</returns>
         public static bool IsValidDateFormat(string format)
         {
             if (string.IsNullOrWhiteSpace(format))
@@ -94,17 +106,18 @@ namespace GroupMachine
                 _ = DateTime.Today.ToString(format, CultureInfo.CurrentCulture);
                 return true;
             }
-            catch (FormatException)
+            catch (Exception)
             {
+                // Any failure means it is not usable
                 return false;
             }
         }
 
         /// <summary>
-        /// Checks if the provided date format is ambiguous or too minimal.
+        /// Returns whether the format is too short to make a useful folder name.
         /// </summary>
-        /// <param name="format"></param>
-        /// <returns></returns>
+        /// <param name="format">The .NET date format to check.</param>
+        /// <returns>True if the format has three characters or fewer, or has fewer than two of day, month and year.</returns>
         public static bool IsAmbiguousDateFormat(string format)
         {
             // Strip quotes, whitespace
@@ -125,9 +138,11 @@ namespace GroupMachine
         }
 
         /// <summary>
-        /// Validates that the template is syntactically and semantically safe.
-        /// Throws <see cref="FormatException"/> if invalid.
+        /// Validates that the template is syntactically and semantically safe. Exits with a
+        /// usage message if it is not.
         /// </summary>
+        /// <param name="template">The album prefix template, for example "Trips/&lt;yyyy&gt;/".</param>
+        /// <param name="sampleDate">A date used to expand the placeholders for the check.</param>
         public static void ValidateTemplate(string template, DateTime sampleDate)
         {
             if (string.IsNullOrWhiteSpace(template))
@@ -140,27 +155,69 @@ namespace GroupMachine
             {
                 // Expand date placeholders
                 string expanded = ExpandDatePlaceholders(segment, sampleDate);
-
-                // Check invalid characters
-                if (expanded.IndexOfAny(InvalidFileNameChars) >= 0)
-                    ConsoleOutput.ShowUsage($"Template segment '{segment}' expands to '{expanded}' which contains invalid characters.");
-
-                // Check reserved names
-                if (ReservedNames.Contains(expanded))
-                    ConsoleOutput.ShowUsage($"Template segment '{segment}' expands to reserved name '{expanded}'.");
+                ValidateFolderSegment(segment, expanded);
             }
         }
 
         /// <summary>
-        /// Applies the template to a folder name, producing a safe relative path.
-        /// Assumes <see cref="ValidateTemplate"/> has already been called.
+        /// Validates that a date format (-f or -a) expands to a usable folder name.
+        /// A / or \ in the result creates sub-folders, so each level is checked on its own.
+        /// Exits with a usage message if it is not usable.
         /// </summary>
+        /// <param name="format">The .NET date format.</param>
+        /// <param name="option">The option name, for the error message (for example "-f").</param>
+        /// <param name="allowSubFolders">False if the expansion must be a single folder level.</param>
+        public static void ValidateExpandedFormat(string format, string option, bool allowSubFolders)
+        {
+            string expanded = DateTime.Today.ToString(format, CultureInfo.CurrentCulture);
+
+            if (!allowSubFolders && expanded.IndexOfAny(PathSeparators) >= 0)
+                ConsoleOutput.ShowUsage($"Date format '{format}' ({option}) expands to '{expanded}', which would create sub-folders. Use a format without '/' or '\\'.");
+
+            foreach (var level in expanded.Split(PathSeparators, StringSplitOptions.None))
+            {
+                // Empty levels (for example a leading or doubled separator) are not usable folder names
+                if (level.Length == 0)
+                    ConsoleOutput.ShowUsage($"Date format '{format}' ({option}) expands to '{expanded}', which contains an empty folder name.");
+
+                ValidateFolderSegment(format, level);
+            }
+        }
+
+        /// <summary>
+        /// Exits with a usage message if one expanded folder name is not usable.
+        /// </summary>
+        /// <param name="source">What the user typed that produced this name, for the message.</param>
+        /// <param name="expanded">The folder name after date placeholders have been expanded.</param>
+        private static void ValidateFolderSegment(string source, string expanded)
+        {
+            // ':' is only invalid on Windows, but reject it everywhere so a setup that
+            // would fail on one platform is caught on all of them
+            if (expanded.IndexOfAny(InvalidFileNameChars) >= 0 || expanded.Contains(':'))
+                ConsoleOutput.ShowUsage($"'{source}' expands to '{expanded}' which contains characters that cannot be used in a folder name. To use a literal character, put it in single quotes (for example HH'h'mm).");
+
+            // '.' and '..' would point at the current or parent folder
+            if (expanded == "." || expanded == "..")
+                ConsoleOutput.ShowUsage($"'{source}' expands to '{expanded}' which is not a valid folder name.");
+
+            if (ReservedNames.Contains(expanded))
+                ConsoleOutput.ShowUsage($"'{source}' expands to reserved name '{expanded}'.");
+        }
+
+        /// <summary>
+        /// Applies the template to a folder name, producing a safe relative path.
+        /// Assumes ValidateTemplate has already been called.
+        /// </summary>
+        /// <param name="template">The album prefix template, for example "Trips/&lt;yyyy&gt;/".</param>
+        /// <param name="date">The date used to expand the placeholders.</param>
+        /// <param name="folderName">The album name, added to the end of the last level of the template.</param>
+        /// <returns>The relative path of the album folder.</returns>
         public static string ApplyTemplate(string template, DateTime date, string folderName)
         {
-			// Split template into segments by folder separator
-            var segments = template.Split(PathSeparator, StringSplitOptions.None)
-					   .Select(s => ExpandDatePlaceholders(s, date))
-					   .ToList();
+            // Split template into segments by folder separator
+            var segments = template.Split(PathSeparators, StringSplitOptions.None)
+                .Select(s => ExpandDatePlaceholders(s, date))
+                .ToList();
 
             // Append the folder name to the last segment
             if (segments.Count == 0)
@@ -176,42 +233,43 @@ namespace GroupMachine
         }
 
         /// <summary>
-        /// Given a template string, splits it into segments based on path separators.
+        /// Splits a template into folder levels.
         /// </summary>
-        /// <param name="template"></param>
-        /// <returns></returns>
+        /// <param name="template">The template to split.</param>
+        /// <returns>The non-empty levels of the template.</returns>
         private static List<string> SplitSegments(string template)
         {
-            var isWindows = Environment.OSVersion.Platform == PlatformID.Win32NT;
-            char[] splitChars = isWindows ? ['/', '\\'] : ['/'];
-
-            return [.. template.Split(splitChars, StringSplitOptions.None).Where(s => s.Length > 0)];
+            return [.. template.Split(PathSeparators, StringSplitOptions.None).Where(s => s.Length > 0)];
         }
 
         /// <summary>
-        /// Given a segment, expands any .NET date format placeholders (marked by &lt; and &gt;)
+        /// Expands any .NET date format placeholders (marked by &lt; and &gt;) in one level of a template.
+        /// Exits with a usage message if a placeholder is not a valid date format.
         /// </summary>
-        /// <param name="segment"></param>
-        /// <param name="date"></param>
-        /// <returns></returns>
-        /// <exception cref="FormatException"></exception>
+        /// <param name="segment">One level of the template.</param>
+        /// <param name="date">The date used to expand the placeholders.</param>
+        /// <returns>The segment with each placeholder replaced by the formatted date.</returns>
         private static string ExpandDatePlaceholders(string segment, DateTime date)
         {
-            return Regex.Replace(segment, @"<([^>]+)>", m =>
+            return DatePlaceholder().Replace(segment, m =>
             {
                 try
                 {
                     return date.ToString(m.Groups[1].Value, CultureInfo.CurrentCulture);
                 }
-                catch (FormatException ex)
+                catch (Exception ex)
                 {
                     // This will cause the program to exit immediately which could be an
                     // issue if this occurs during processing rather than startup. However
                     // since we also check at startup, this should be rare.
                     ConsoleOutput.ShowUsage($"Invalid date format '{m.Groups[1].Value}': {ex}");
-                    return string.Empty; // Unreachable but satisfies compiler
+                    return string.Empty;  // Unreachable but satisfies compiler
                 }
             });
         }
+
+        /// <summary>Matches a date format placeholder such as &lt;yyyy&gt;, capturing the text between the brackets.</summary>
+        [GeneratedRegex("<([^>]+)>")]
+        private static partial Regex DatePlaceholder();
     }
 }

@@ -1,12 +1,37 @@
 # Version history
 
-## 1.5.1 (13 September 2027)
+## 1.6.0 (12 December 2026)
+- Duplicate files within the same album are now removed automatically, so a photo or video saved under different names only appears once. Added `-nd` (`--no-duplicate`) in the unlikely event that you want to turn this off.
+- Fixed an issue where iPhone videos taken in another time zone weren't dated using their local time, which could put them in the wrong order or the wrong album.
+- Changed `-np` as the shortened option for `--no-photo`, matching `-nv` for `--no-video`. `-npa` is the new shortened option for `--no-part`. 
+- Windows users with Developer Mode turned on can now create soft links without triggering UAC.
+- GroupMachine now needs the .NET 10 Runtime, as support for .NET 8 ended on 10th November 2026.
+- Upgraded MetadataExtractor package from 2.9.3 to 2.10.0.
+- Copying, moving and linking to network drives is faster and more robust. Locked files will be retried before failing and a failed copy/move won't crash or leave a broken file (that the next run incorrectly thinks is a duplicate).
+- Fixed an issue where content with exactly the same date and time (to the second) wouldn't be consistently put in the same album. 
+- Exit codes are now reported correctly, so scripts and scheduled jobs can reliably tell success from failure.  
+- Fixed an issue with GeoNames searches which meant that content taken at high latitudes was not getting the full 10km search radius. Also fixed an issue where content taken near the 180° line wasn't finding places the other side of that line.
+- `-df last` and `-dt last` now pick up from where the last run stopped successfully, so only new files are processed. A run with nothing new finishes correctly, instead of crashing.
+- Simulation mode (`-s`) no longer creates the destination folder.
+- Crashes no longer happen when the console has no width, or when output is redirected or piped, such as in a scheduled task.
+- Fixed issues where the progress bar never made it to 100% when date filters were used, or the percentage bar went beyond 100% if files are added or increased in size during the scan.
+- A multitude of parsing issues with command line options have been resolved, which caused either a crash or values being ignored. Numbers must now use a full-stop as the decimal separator.
+- Folder names and paths are checked up front, so a name that cannot be used (such as `HH:mm`) is rejected before the scan starts. A destination inside a source folder is skipped, so earlier albums are not regrouped. Folders with capital letters in their paths are accepted on Linux and macOS.
+- Unreadable subfolders (such as `System Volume Information`) are skipped with a warning rather than abandoning the whole folder. GroupMachine will now report how many files could not be read.
+- Dates before 1990 (usually zero dates written by video editing tools) are now ignored. This prevents an album called "01 Jan 1904" being created.
+- Location and date/time parsing is more accurate. Photos exactly on the zero lines and DMS coordinates (e.g. `48° 51' 30.1" N`) are now read correctly. Date and timestamp values are no longer mistaken for GPS positions. The EXIF `DateTime` field is now used for dating a photo.
+- `-g` no longer stops with a misleading "wrong country" message when no content has any GPS data, and albums are named by date instead. GPS imputing is skipped when there is nothing to do, and is much faster when lots of files don't have GPS.
+- The update check gives up after 5 seconds (instead of 100) when GitHub is down, and a damaged update file no longer crashes at the end of a run.
+- Fixed a bug where the logs and settings weren't being kept in the right place on a fresh Linux account.
+- Minor UI and documentation changes. Various items of code cleaned up.
+
+## 1.5.1 (13 September 2026)
 - Fixed a bug that caused GroupMachine to crash when trying to move (using `-m` or `--move`) content into a folder.
 - Updated the documentation to put grouping, album naming, automation and changelog into separate files.
 - Updated the documentation to describe the steps that GroupMachine takes when running.
 - Fixed minor errors within the documentation.
 
-## 1.5.0 (20 July 2027)
+## 1.5.0 (20 July 2026)
 
 - Optimised GeoNames location loading by filtering unnecessary data before processing. This has dramatically reduced memory usage and improved performance, especially for large photo and video collections.
 - Significantly improved album naming by changing the GeoNames lookup logic to introduce a clearer prioritisation order. Location searches now use four distance tiers that better reflect how people typically name places - prioritising spot features within 100m, local features within 1km, populated places within 10km, and finally the nearest appropriate location within 100km.

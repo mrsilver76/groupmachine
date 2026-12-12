@@ -1,6 +1,6 @@
 ﻿/*
  * GroupMachine - Groups photos and videos into albums (folders) based on time & location changes.
- * Copyright (c) 2025-2026 Richard Lawrence
+ * Copyright (c) 2025 Richard Lawrence
  * http://github.com/mrsilver76/groupmachine/
  *
  * This program is free software: you can redistribute it and/or modify
@@ -22,14 +22,32 @@ using System.Globalization;
 namespace GroupMachine
 {
     /// <summary>
-    /// Handles parsing of command line arguments.
+    /// Parses and validates the command line arguments.
     /// </summary>
     internal sealed class CommandLineParser
     {
+        /// <summary>Command line options that must be followed by a value</summary>
+        private static readonly HashSet<string> OptionsWithValue =
+        [
+            "-p", "--precision",
+            "-d", "--distance",
+            "-t", "--time",
+            "-f", "--format",
+            "-a", "--append",
+            "-g", "--geocode", "--geonames",
+            "-o", "--output",
+            "-df", "--date-from",
+            "-dt", "--date-to",
+            "-pa", "--prefix-album",
+            "-mp", "--max-parallel",
+            "-ha", "--hash", "--hash-algo", "--hash-algorithm"
+        ];
+
         /// <summary>
-        /// Parses the command line arguments
+        /// Parses the command line arguments into the settings on Globals, validates them and works out how
+        /// many files to process in parallel. Shows the usage message and exits if anything is wrong.
         /// </summary>
-        /// <param name="args">Command line arguments</param>
+        /// <param name="args">The command-line arguments.</param>
         public static void ParseArguments(string[] args)
         {
             if (args.Length == 0)
@@ -38,6 +56,11 @@ namespace GroupMachine
             for (int i = 0; i < args.Length; i++)
             {
                 string arg = args[i].ToLower(CultureInfo.InvariantCulture);
+
+                // Every option that takes a value must have one following it
+
+                if (OptionsWithValue.Contains(arg) && i + 1 >= args.Length)
+                    ConsoleOutput.ShowUsage($"Option '{arg}' requires a value.");
 
                 if (arg == "-m" || arg == "--move")
                     SetOperationMode(Globals.OperationMode.Move);
@@ -49,10 +72,10 @@ namespace GroupMachine
                     SetOperationMode(Globals.OperationMode.Simulation);
                 else if (arg == "-p" || arg == "--precision")
                 {
-                    if (int.TryParse(args[i+1], out int precision) && precision >= 1 && precision <= 3)
+                    if (int.TryParse(args[i + 1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int precision) && precision >= 1 && precision <= 3)
                     {
                         Globals.LocationPrecision = precision;
-                        i++; // Skip next argument as it's the value
+                        i++;  // Skip next argument as it's the value
                     }
                     else
                         ConsoleOutput.ShowUsage("Invalid value for location precision (must be 1,2 or 3)");
@@ -61,54 +84,55 @@ namespace GroupMachine
                     Globals.ScanRecursive = true;
                 else if (arg == "-nr" || arg == "--no-range")
                     Globals.UseDateRange = false;
-                else if (arg == "-np" || arg == "--no-part" || arg == "--no-parts")
+                else if (arg == "-npa" || arg == "--no-part" || arg == "--no-parts")
                     Globals.UsePartNumbers = false;
-                else if ((arg == "-d" || arg == "--distance") && i + 1 < args.Length)
+                else if (arg == "-d" || arg == "--distance")
                 {
-                    if (double.TryParse(args[i + 1], out double distance))
+                    if (double.TryParse(args[i + 1], NumberStyles.Float, CultureInfo.InvariantCulture, out double distance))
                     {
                         Globals.DistanceThreshold = distance;
-                        i++; // Skip next argument as it's the value
+                        i++;  // Skip next argument as it's the value
                     }
                     else
                         ConsoleOutput.ShowUsage("Invalid value for distance.");
                 }
-                else if ((arg == "-t" || arg == "--time") && i + 1 < args.Length)
+                else if (arg == "-t" || arg == "--time")
                 {
-                    if (double.TryParse(args[i + 1], out double time))
+                    if (double.TryParse(args[i + 1], NumberStyles.Float, CultureInfo.InvariantCulture, out double time))
                     {
                         Globals.TimeThreshold = time;
-                        i++; // Skip next argument as it's the value
+                        i++;  // Skip next argument as it's the value
                     }
                     else
                         ConsoleOutput.ShowUsage("Invalid value for time.");
                 }
-                else if ((arg == "-f" || arg == "--format") && i + 1 < args.Length)
+                else if (arg == "-f" || arg == "--format")
                 {
                     if (!DateHelper.IsValidDateFormat(args[i + 1]))
                         ConsoleOutput.ShowUsage($"Invalid date format '{args[i + 1]}'");
+                    DateHelper.ValidateExpandedFormat(args[i + 1], "-f", true);
                     Globals.DateFormat = args[i + 1];
-                    i++; // Skip next argument
+                    i++;  // Skip next argument
                 }
-                else if ((arg == "-a" || arg == "--append") && i + 1 < args.Length)
+                else if (arg == "-a" || arg == "--append")
                 {
                     if (!DateHelper.IsValidDateFormat(args[i + 1]))
                         ConsoleOutput.ShowUsage($"Invalid date format '{args[i + 1]}'");
+                    DateHelper.ValidateExpandedFormat(args[i + 1], "-a", false);
                     Globals.AppendFormat = args[i + 1];
-                    i++; // Skip next argument
+                    i++;  // Skip next argument
                 }
-
                 else if (arg == "-h" || arg == "--help" || arg == "/?")
                     ConsoleOutput.ShowUsage();
-                else if ((arg == "-g" || arg == "--geocode" || arg == "--geonames") && i + 1 < args.Length)
+                else if (arg == "-g" || arg == "--geocode" || arg == "--geonames")
                 {
                     Globals.GeonamesDatabase = args[i + 1];
-                    i++; // Skip next argument
+                    i++;  // Skip next argument
                 }
-                else if ((arg == "-o" || arg == "--output") && i + 1 < args.Length)
+                else if (arg == "-o" || arg == "--output")
                 {
                     Globals.DestinationFolder = args[i + 1];
-                    i++; // Skip next argument
+                    i++;  // Skip next argument
                 }
                 else if (arg == "-nv" || arg == "--no-video" || arg == "--no-videos")
                     Globals.NoVideos = true;
@@ -116,58 +140,57 @@ namespace GroupMachine
                     Globals.NoPhotos = true;
                 else if (arg == "-xr" || arg == "--exclude-recent")
                     Globals.ExcludeRecent = true;
-                else if (arg == "-df" || arg == "--date-from" && i + 1 < args.Length)
+                else if (arg == "-df" || arg == "--date-from")
                 {
                     if (DateHelper.TryParseDateArg(args[i + 1], out var parsedDate))
                         Globals.DateTakenFrom = parsedDate;
                     else
                         ConsoleOutput.ShowUsage($"Invalid date-from date format '{args[i + 1]}'.");
-                    i++; // Skip next argument
+                    i++;  // Skip next argument
                 }
-                else if (arg == "-dt" || arg == "--date-to" && i + 1 < args.Length)
+                else if (arg == "-dt" || arg == "--date-to")
                 {
                     if (DateHelper.TryParseDateArg(args[i + 1], out var parsedDate))
                         Globals.DateTakenTo = parsedDate;
                     else
                         ConsoleOutput.ShowUsage($"Invalid date-to date format '{args[i + 1]}'.");
-                    i++; // Skip next argument
+                    i++;  // Skip next argument
                 }
-                else if (arg == "-pa" || arg == "--prefix-album" && i + 1 < args.Length)
+                else if (arg == "-pa" || arg == "--prefix-album")
                 {
                     Globals.AlbumPrefix = args[i + 1];
-                    i++; // Skip next argument
+                    i++;  // Skip next argument
                 }
                 else if (arg == "-nc" || arg == "--no-check")
                     Globals.GitHubVersionCheck = false;
                 else if (arg == "-u" || arg == "--unique")
                     Globals.AvoidExistingFolders = true;
-                else if (arg == "-mp" || arg == "--max-parallel" && i + 1 < args.Length)
+                else if (arg == "-nd" || arg == "--no-duplicate" || arg == "--no-duplicates")
+                    Globals.NoDuplicateCheck = true;
+                else if (arg == "-mp" || arg == "--max-parallel")
                 {
-                    if (int.TryParse(args[i + 1], out int procs))
+                    if (int.TryParse(args[i + 1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int procs))
                     {
                         Globals.MaxParallel = procs;
-                        i++; // Skip next argument
+                        i++;  // Skip next argument
                     }
+                    else
+                        ConsoleOutput.ShowUsage($"Invalid value for max parallel tasks '{args[i + 1]}'.");
                 }
                 else if (arg == "-ha" || arg == "--hash" || arg == "--hash-algo" || arg == "--hash-algorithm")
                 {
                     Globals.DuplicateCheckMode = Hashing.TryParseHashMode(args[i+1]);
-                    i++; // Skip next argument
+                    i++;  // Skip next argument
                 }
                 else if (arg.StartsWith('-'))
-                    ConsoleOutput.ShowUsage($"Unrecognized option '{arg}'.");
+                    ConsoleOutput.ShowUsage($"Unrecognised option '{arg}'.");
 
                 // All other options have been exhausted, so this must be a source folder
 
-                else if (System.IO.Directory.Exists(arg))
-                {
-                    if (Directory.Exists(arg))
-                        Globals.SourceFolders.Add(arg);
-                    else
-                        ConsoleOutput.ShowUsage($"'{arg}' is not a valid source directory.");
-                }
+                else if (Directory.Exists(args[i]))
+                    Globals.SourceFolders.Add(args[i]);
                 else
-                    ConsoleOutput.ShowUsage($"Unrecognized argument '{arg}'.");
+                    ConsoleOutput.ShowUsage($"Unrecognised argument '{args[i]}'.");
             }
 
             // Validate the arguments
@@ -177,11 +200,59 @@ namespace GroupMachine
             CreateDestinationFolder();
         }
 
+        /// <summary>
+        /// Records the operation mode. Shows the usage message and exits if a different mode was already chosen.
+        /// </summary>
+        /// <param name="operationMode">The mode chosen by the option just read.</param>
         private static void SetOperationMode(Globals.OperationMode operationMode)
         {
+            // If something is set and it's not the same thing again, then it's a conflict
             if (Globals.CurrentOperationMode != Globals.OperationMode.Unknown && Globals.CurrentOperationMode != operationMode)
                 ConsoleOutput.ShowUsage("Conflicting operation modes specified. Please choose only one of: -c, -m, -l or -s.");
+ 
+            // All good, set the mode
             Globals.CurrentOperationMode = operationMode;
+        }
+
+        /// <summary>
+        /// Returns the full path with any trailing directory separator removed, so that different
+        /// spellings of the same folder (relative, trailing slash) compare equal. The path need not exist.
+        /// </summary>
+        /// <param name="path">The path to normalise.</param>
+        /// <returns>The full path without a trailing directory separator.</returns>
+        internal static string NormalisePath(string path)
+        {
+            string full = Path.GetFullPath(path);
+            string root = Path.GetPathRoot(full) ?? "";
+
+            // The drive is root if the full path is the same length or shorter than the root.
+            bool isDriveRoot = full.Length <= root.Length;   // "C:\" or "/" must keep their trailing separator
+            if (isDriveRoot)
+                return full;
+
+            return full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
+
+        /// <summary>
+        /// True if two paths refer to the same folder. Case is ignored on Windows and macOS,
+        /// whose default file systems are case-insensitive, and respected on Linux.
+        /// </summary>
+        /// <param name="a">The first path.</param>
+        /// <param name="b">The second path.</param>
+        /// <returns>True if both paths refer to the same folder.</returns>
+        internal static bool IsSamePath(string a, string b)
+        {
+            // Does this OS ignore case in file paths?
+            bool caseInsensitiveFileSystem = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS();
+
+            StringComparison comparison = StringComparison.Ordinal;
+            if (caseInsensitiveFileSystem)  // It does, so ignore case
+                comparison = StringComparison.OrdinalIgnoreCase;
+
+            // Normalise both and then compare
+            string normalisedA = NormalisePath(a);
+            string normalisedB = NormalisePath(b);
+            return string.Equals(normalisedA, normalisedB, comparison);
         }
 
         /// <summary>
@@ -199,6 +270,12 @@ namespace GroupMachine
             if (Globals.SourceFolders.Count == 0)
                 ConsoleOutput.ShowUsage("No source folders specified. Please provide at least one source folder.");
 
+            // Check that a destination folder is specified. It doesn't have to exist, since
+            // it'll be created if it doesn't later on.
+
+            if (string.IsNullOrEmpty(Globals.DestinationFolder))
+                ConsoleOutput.ShowUsage("No destination folder specified. Please use -o to provide one.");
+
             // Check that an operation mode is specified
 
             if (Globals.CurrentOperationMode == Globals.OperationMode.Unknown)
@@ -210,7 +287,7 @@ namespace GroupMachine
             {
                 if (!Directory.Exists(folder))
                     ConsoleOutput.ShowUsage($"Source folder '{folder}' does not exist.");
-                if (folder == Globals.DestinationFolder)
+                if (IsSamePath(folder, Globals.DestinationFolder))
                     ConsoleOutput.ShowUsage($"Source folder '{folder}' cannot be the same as the destination folder.");
             }
 
@@ -247,27 +324,24 @@ namespace GroupMachine
                 ConsoleOutput.ShowUsage("The date-from date cannot be in the future.");
 
             // If the user has specified an album prefix, ensure it is valid
-            if (!String.IsNullOrEmpty(Globals.AlbumPrefix))
+            if (!string.IsNullOrEmpty(Globals.AlbumPrefix))
                 DateHelper.ValidateTemplate(Globals.AlbumPrefix, DateTime.Now);
 
-            // Auto-detect the optimal number of parallel tasks if not specified by the user
+            // The user gave no value, so pick a default.
             if (Globals.MaxParallel == -2)
             {
-                bool isLocal = IsLocalDrive(Globals.DestinationFolder);
-                Globals.MaxParallel = CalculateTasks(isLocal);
-                Logger.Write($"Destination folder is {(isLocal ? "local" : "network")} drive = {Globals.MaxParallel} parallel tasks.", true);
+                Globals.MaxParallel = Globals.DefaultMaxParallel;
+                Logger.Write($"Using the default of {Globals.MaxParallel} parallel tasks.", true);
             }
             else if (Globals.MaxParallel < 1)
             {
-                Logger.Write("Invalid value for max parallel tasks. Using all available processors.", true);
-                Globals.MaxParallel = -1;
+                Logger.Write("Invalid value for max parallel tasks. Using 1 (single-threaded).", true);
+                Globals.MaxParallel = 1;
             }
             else
             {
                 Logger.Write($"Using user-specified {Globals.MaxParallel} parallel tasks.", true);
             }
-
-            // Calculate the optimal number of parallel tasks if not specified by the user
 
             // If the user has asked to exclude recently created files, then we need to adjust
             // the date range accordingly. If no date range is specified, we set the 'to' date
@@ -280,7 +354,7 @@ namespace GroupMachine
                 if (Globals.DateTakenTo == null || Globals.DateTakenTo > recentThreshold)
                 {
                     Globals.DateTakenTo = recentThreshold;
-                    Logger.Write($"Excluding files taken after {recentThreshold:dd MMM yyyy HH:mm:ss} due to --no-recent", true);
+                    Logger.Write($"Excluding files taken after {recentThreshold:dd MMM yyyy HH:mm:ss} due to --exclude-recent", true);
                 }
             }
         }
@@ -289,70 +363,28 @@ namespace GroupMachine
         // this class to prepare for processing.
 
         /// <summary>
-        /// Creates the destination folder if it doesn't exist.
+        /// Creates the destination folder if it doesn't exist. Does nothing in simulation mode.
         /// </summary>
         private static void CreateDestinationFolder()
         {
-            if (!Directory.Exists(Globals.DestinationFolder))
-            {
-                try
-                {
-                    Logger.Write($"Destination folder '{Globals.DestinationFolder}' does not exist. Creating it.", true);
-                    Directory.CreateDirectory(Globals.DestinationFolder);
-                }
-                catch (Exception ex)
-                {
-                    ConsoleOutput.ShowUsage($"Could not create destination folder '{Globals.DestinationFolder}': {ex.Message}");
-                }
-            }
-        }
+            // Don't create the folder if we're simulating
+            if (Globals.CurrentOperationMode == Globals.OperationMode.Simulation)
+                return;
 
-        /// <summary>
-        /// Determines if the specified path is on a local drive (not a network drive).
-        /// </summary>
-        /// <param name="path"></param>
-        /// <returns></returns>
-        /// <exception cref="ArgumentNullException"></exception>
-        public static bool IsLocalDrive(string path)
-        {
-            if (string.IsNullOrEmpty(path))
-                throw new ArgumentNullException(nameof(path));
+            if (Directory.Exists(Globals.DestinationFolder))
+                return;
+
+            Logger.Write($"Destination folder '{Globals.DestinationFolder}' does not exist. Creating it.", true);
 
             try
             {
-                string root = Path.GetPathRoot(path) ?? throw new InvalidOperationException();
-                var driveInfo = new DriveInfo(root);
-
-                return driveInfo.DriveType != DriveType.Network;
+                Directory.CreateDirectory(Globals.DestinationFolder);
             }
-            catch
+            catch (Exception ex)
             {
-                // Fallback: treat as network if we can't determine
-                return false;
+                ConsoleOutput.ShowUsage($"Could not create destination folder '{Globals.DestinationFolder}': {ex.Message}");
             }
         }
 
-        /// <summary>
-        /// Calculates the optimal number of parallel tasks based on whether the path is local or network and
-        /// the number of CPU cores.
-        /// </summary>
-        /// <param name="isLocal"></param>
-        /// <returns></returns>
-        public static int CalculateTasks(bool isLocal)
-        {
-            int logicalCores = Environment.ProcessorCount;
-            int physicalCores = Math.Max(1, logicalCores / 2); // approximate for hyper-threaded CPUs
-
-            if (isLocal)
-            {
-                // Local: allow all logical cores
-                return logicalCores;
-            }
-            else
-            {
-                // Network/slow I/O: limit to physical cores to avoid crashes
-                return physicalCores;
-            }
-        }
     }
 }
