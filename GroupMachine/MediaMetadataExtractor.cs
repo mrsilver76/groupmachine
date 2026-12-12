@@ -1,6 +1,6 @@
 ﻿/*
  * GroupMachine - Groups photos and videos into albums (folders) based on time & location changes.
- * Copyright (c) 2025-2026 Richard Lawrence
+ * Copyright (c) 2025 Richard Lawrence
  * http://github.com/mrsilver76/groupmachine/
  *
  * This program is free software: you can redistribute it and/or modify
@@ -14,7 +14,7 @@
  * GNU General Public License for more details.
  *
  * You should have received a copy of the GNU General Public License
- * along with this Options.  If not, see <https://www.gnu.org/licenses/>.
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
 using MetadataExtractor;
@@ -27,13 +27,9 @@ using System.Text.RegularExpressions;
 namespace GroupMachine
 {
     /// <summary>
-    /// Provides functionality for extracting and enriching metadata from media files, such as dates, locations, and
-    /// album names.
+    /// Reads dates and locations from photos and videos, fills in missing locations and builds location-based
+    /// album names. It falls back to the file's own dates when the metadata is incomplete or missing.
     /// </summary>
-    /// <remarks>The <see cref="MediaMetadataExtractor"/> class includes methods for extracting metadata like
-    /// creation dates and GPS locations from media files, as well as generating album names based on location data. It
-    /// supports both photo and video files and handles fallback scenarios when metadata is incomplete or
-    /// unavailable.</remarks>
     internal sealed partial class MediaMetadataExtractor
     {
         /// <summary>A set of file extensions that will be examined and grouped</summary>
@@ -41,13 +37,27 @@ namespace GroupMachine
         /// <summary>A set of video extensions that will be examined and grouped</summary>
         private static readonly HashSet<string> VideoExtensions = new(StringComparer.OrdinalIgnoreCase) { ".mp4", ".mov", ".m4v" };
 
+        /// <summary>Dates before this are treated as not provided (a zero QuickTime date decodes to 1904-01-01)</summary>
+        private static readonly DateTime EarliestPlausibleDate = new(1990, 1, 1);
+
         /// <summary>
-        /// Given a list of metadata directories (inside a file), extracts the date and time the content was created.
-        /// If no date is found in the metadata, it falls back to the file's creation or last write time.
+        /// Returns whether a date read from metadata is believable. Anything before 1990 is treated
+        /// the same as if the file had no date at all.
         /// </summary>
-        /// <param name="directories"></param>
-        /// <param name="filePath"></param>
-        /// <param name="metadata"></param>
+        /// <param name="dateTime">The date read from the metadata.</param>
+        /// <returns>True if the date is 1 January 1990 or later.</returns>
+        private static bool IsPlausibleDate(DateTime dateTime)
+        {
+            return dateTime >= EarliestPlausibleDate;
+        }
+
+        /// <summary>
+        /// Reads the date the content was created from the file's metadata, falling back to the file's creation or
+        /// last write time.
+        /// </summary>
+        /// <param name="directories">The metadata directories read from the file.</param>
+        /// <param name="filePath">The path to the file, used for the fallback date.</param>
+        /// <param name="metadata">The metadata object that DateCreated is stored on.</param>
         public static void ExtractDate(IReadOnlyList<MetadataExtractor.Directory> directories, string filePath, Globals.ImageMetadata metadata)
         {
             DateTime? dateTime = null;
@@ -57,10 +67,12 @@ namespace GroupMachine
             var subIfd = directories.OfType<ExifSubIfdDirectory>().FirstOrDefault();
             if (subIfd != null)
             {
-                // Check for DateTimeOriginal, DateTimeDigitized, and DateTime tags in that order
-                foreach (var tag in new[] { ExifDirectoryBase.TagDateTimeOriginal, ExifDirectoryBase.TagDateTimeDigitized, ExifDirectoryBase.TagDateTime })
+                // Check for DateTimeOriginal and DateTimeDigitized (both SubIFD tags), in that order
+                int[] tags = [ExifDirectoryBase.TagDateTimeOriginal, ExifDirectoryBase.TagDateTimeDigitized];
+
+                foreach (var tag in tags)
                 {
-                    if (subIfd.TryGetDateTime(tag, out DateTime exifDateTime))
+                    if (subIfd.TryGetDateTime(tag, out DateTime exifDateTime) && IsPlausibleDate(exifDateTime))
                     {
                         dateTime = exifDateTime;
                         break;
@@ -68,13 +80,29 @@ namespace GroupMachine
                 }
             }
 
+            // DateTime is an IFD0 tag, used by edited or scanned files that have no original/digitized date
+
+            if (!dateTime.HasValue)
+            {
+                var ifd0 = directories.OfType<ExifIfd0Directory>().FirstOrDefault();
+                if (ifd0?.TryGetDateTime(ExifDirectoryBase.TagDateTime, out DateTime ifd0DateTime) == true && IsPlausibleDate(ifd0DateTime))
+                    dateTime = ifd0DateTime;
+            }
+
             // Try QuickTime metadata for videos, specifically TagCreationDate
 
             if (!dateTime.HasValue)
             {
                 var qtMeta = directories.OfType<QuickTimeMetadataHeaderDirectory>().FirstOrDefault();
-                if (qtMeta?.TryGetDateTime(QuickTimeMetadataHeaderDirectory.TagCreationDate, out DateTime qtCreationDate) == true)
+                if (qtMeta?.TryGetDateTimeOffset(QuickTimeMetadataHeaderDirectory.TagCreationDate, out DateTimeOffset qtOffsetDate) == true)
                 {
+                    // Use the clock time where the video was shot, which is what photos record
+                    if (IsPlausibleDate(qtOffsetDate.DateTime))
+                        dateTime = qtOffsetDate.DateTime;
+                }
+                else if (qtMeta?.TryGetDateTime(QuickTimeMetadataHeaderDirectory.TagCreationDate, out DateTime qtCreationDate) == true && IsPlausibleDate(qtCreationDate))
+                {
+                    // A date with no time zone offset is already a clock time
                     dateTime = qtCreationDate;
                 }
             }
@@ -84,10 +112,8 @@ namespace GroupMachine
             if (!dateTime.HasValue)
             {
                 var qtMovie = directories.OfType<QuickTimeMovieHeaderDirectory>().FirstOrDefault();
-                if (qtMovie?.TryGetDateTime(QuickTimeMovieHeaderDirectory.TagCreated, out DateTime qtCreated) == true)
-                {
+                if (qtMovie?.TryGetDateTime(QuickTimeMovieHeaderDirectory.TagCreated, out DateTime qtCreated) == true && IsPlausibleDate(qtCreated))
                     dateTime = qtCreated;
-                }
             }
 
             // Last resort, use the file's creation or last write time if no metadata date was found
@@ -99,19 +125,16 @@ namespace GroupMachine
 
         /// <summary>
         /// Attempts to extract geographic latitude and longitude information from the provided metadata directories and
-        /// assigns the values to the specified image metadata object.
+        /// assigns the values to the specified image metadata object. GPS data from the EXIF metadata is preferred, but
+        /// ISO 6709 and other latitude/longitude patterns are tried if there is none. If no valid location is found,
+        /// latitude and longitude are left at 0. Missing or invalid location data does not cause an error.
         /// </summary>
-        /// <remarks>The method prioritizes GPS data from EXIF metadata, but will also scan for ISO 6709
-        /// and other latitude/longitude patterns if GPS data is unavailable. If no valid location data is found, the
-        /// latitude and longitude properties of the metadata object are set to 0. This method does not throw exceptions
-        /// for missing or invalid location data.</remarks>
-        /// <param name="directories">A read-only list of metadata directories to search for location information. Typically contains EXIF, GPS,
-        /// and other metadata extracted from an image.</param>
-        /// <param name="metadata">The image metadata object to which the extracted latitude and longitude values will be assigned. Cannot be
-        /// null.</param>
-        /// 
+        /// <param name="directories">The metadata directories read from the file.</param>
+        /// <param name="metadata">The metadata object that Latitude and Longitude are stored on.</param>
         public static void ExtractLocation(IReadOnlyList<MetadataExtractor.Directory> directories, Globals.ImageMetadata metadata)
         {
+            // Technically (0,0) is a valid coordinate in the Gulf of Guinea, but since it's unlikely that anyone
+            // will take a photo there, we treat it as the value for "no location data".
             metadata.Latitude = 0;
             metadata.Longitude = 0;
 
@@ -130,43 +153,20 @@ namespace GroupMachine
 
             // Get XMP GPS (on Android, some iOS)
 
-            var xmpDirectory = directories.OfType<XmpDirectory>().FirstOrDefault();
-            if (xmpDirectory != null)
+            var xmp = directories.OfType<XmpDirectory>().FirstOrDefault()?.XmpMeta;
+            if (xmp != null)
             {
-                var xmp = xmpDirectory.XmpMeta;
-                if (xmp != null)
-                {
-                    var lat = xmp.GetPropertyString("http://ns.adobe.com/exif/1.0/", "GPSLatitude");
-                    var lon = xmp.GetPropertyString("http://ns.adobe.com/exif/1.0/", "GPSLongitude");
+                string? lat = xmp.GetPropertyString("http://ns.adobe.com/exif/1.0/", "GPSLatitude");
+                string? lon = xmp.GetPropertyString("http://ns.adobe.com/exif/1.0/", "GPSLongitude");
 
-                    if (!string.IsNullOrWhiteSpace(lat) && !string.IsNullOrWhiteSpace(lon))
-                    {
-                        if (TryParseLatLonString($"{lat}, {lon}", out var parsedLat, out var parsedLon))
-                        {
-                            if (IsValidLatitudeLongitude(parsedLat, parsedLon))
-                            {
-                                metadata.Latitude = parsedLat;
-                                metadata.Longitude = parsedLon;
-                                return;
-                            }
-                        }
-                    }
+                bool haveLatitudeAndLongitude = !string.IsNullOrWhiteSpace(lat) && !string.IsNullOrWhiteSpace(lon);
+                if (haveLatitudeAndLongitude && TrySetLocationFromText(metadata, $"{lat}, {lon}"))
+                    return;
 
-                    // Some vendors store combined position
-                    var position = xmp.GetPropertyString("http://ns.adobe.com/exif/1.0/", "GPSPosition");
-                    if (!string.IsNullOrWhiteSpace(position))
-                    {
-                        if (TryParseLatLonString(position, out var parsedLat, out var parsedLon))
-                        {
-                            if (IsValidLatitudeLongitude(parsedLat, parsedLon))
-                            {
-                                metadata.Latitude = parsedLat;
-                                metadata.Longitude = parsedLon;
-                                return;
-                            }
-                        }
-                    }
-                }
+                // Some vendors store combined position
+                string? position = xmp.GetPropertyString("http://ns.adobe.com/exif/1.0/", "GPSPosition");
+                if (!string.IsNullOrWhiteSpace(position) && TrySetLocationFromText(metadata, position))
+                    return;
             }
 
             // Scan all tags for ISO 6709 (used by Apple), decimal or DMS
@@ -175,40 +175,45 @@ namespace GroupMachine
             {
                 foreach (var tag in directory.Tags)
                 {
-                    var value = directory.GetObject(tag.Type)?.ToString();
+                    string? value = directory.GetObject(tag.Type)?.ToString();
                     if (string.IsNullOrWhiteSpace(value))
                         continue;
 
-                    if (TryParseLatLonString(value, out var parsedLat, out var parsedLon))
-                    {
-                        if (IsValidLatitudeLongitude(parsedLat, parsedLon))
-                        {
-                            metadata.Latitude = parsedLat;
-                            metadata.Longitude = parsedLon;
-                            return;
-                        }
-                    }
+                    if (TrySetLocationFromText(metadata, value))
+                        return;
                 }
             }
-
-            // Nothing can be found. Technically (0,0) is a valid coordinate in the Gulf of Guinea, but since it's
-            // unlikely that anyone will take a photo there, we'll treat it as the value for "no location data".
-
-            metadata.Latitude = 0;
-            metadata.Longitude = 0;
         }
 
         /// <summary>
-        /// Attempts to parse a latitude and longitude from a string in various common formats.
+        /// Parses a latitude and longitude from text and, if they make a valid location, stores them on the metadata.
         /// </summary>
-        /// <remarks>Parsing is case-insensitive for hemisphere indicators. The method supports several
-        /// common coordinate notations and ignores extra whitespace. If the input is null, empty, or does not match a
-        /// supported format, parsing fails and both latitude and longitude are set to zero. Validation of the latitude and longitude are not performed.</remarks>
+        /// <param name="metadata">The metadata to store the location on.</param>
+        /// <param name="text">The text to parse, in any format that TryParseLatLonString understands.</param>
+        /// <returns>True if a valid location was found and stored; otherwise false, and the metadata is unchanged.</returns>
+        private static bool TrySetLocationFromText(Globals.ImageMetadata metadata, string text)
+        {
+            if (!TryParseLatLonString(text, out var latitude, out var longitude))
+                return false;
+
+            if (!IsValidLatitudeLongitude(latitude, longitude))
+                return false;
+
+            metadata.Latitude = latitude;
+            metadata.Longitude = longitude;
+            return true;
+        }
+
+        /// <summary>
+        /// Attempts to parse a latitude and longitude from a string in various common formats. Hemisphere letters
+        /// are case-insensitive and extra whitespace is ignored. If the input is empty or in no supported format,
+        /// parsing fails and both values are set to zero. The values are not checked for being in range.
+        /// </summary>
         /// <param name="input">The input string containing latitude and longitude information. Supported formats include ISO 6709
         /// (+lat+lon), decimal degrees with hemisphere letters (e.g., "40.6892N 74.0445W"), degrees and decimal minutes
         /// (DM), and degrees-minutes-seconds (DMS).</param>
-        /// <param name="latitude">When this method returns, contains the parsed latitude value if parsing succeeded; otherwise, zero.</param>
-        /// <param name="longitude">When this method returns, contains the parsed longitude value if parsing succeeded; otherwise, zero.</param>
+        /// <param name="latitude">The parsed latitude, or 0 if parsing failed.</param>
+        /// <param name="longitude">The parsed longitude, or 0 if parsing failed.</param>
         /// <returns>true if the input string was successfully parsed into latitude and longitude values; otherwise, false.</returns>
         public static bool TryParseLatLonString(string input, out double latitude, out double longitude)
         {
@@ -220,12 +225,16 @@ namespace GroupMachine
 
             input = input.Trim();
 
-            // Normalize symbols for DMS parsing
+            // Normalise symbols for DMS parsing
 
             input = input.Replace("°", " deg ")
                          .Replace("º", " deg ")
-                         .Replace("'", "'")
-                         .Replace("\"", "\"")
+                         .Replace('′', '\'')   // ′ prime
+                         .Replace('’', '\'')   // ’ right single quote
+                         .Replace('‘', '\'')   // ‘ left single quote
+                         .Replace('″', '"')    // ″ double prime
+                         .Replace('”', '"')    // ” right double quote
+                         .Replace('“', '"')    // “ left double quote
                          .Replace("  ", " ");
 
             // ISO 6709: +lat+lon or -lat-lon
@@ -263,13 +272,17 @@ namespace GroupMachine
                 if (!double.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var deg)) continue;
                 if (!double.TryParse(m.Groups[2].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var min)) continue;
 
-                var value = deg + (min / 60.0);
-                var hemi = m.Groups[3].Value.ToUpper(CultureInfo.CurrentCulture);
+                double value = deg + (min / 60.0);
+                string hemi = m.Groups[3].Value.ToUpperInvariant();
+
+                // South and west are negative
+                if (hemi == "S" || hemi == "W")
+                    value = -value;
 
                 if (hemi == "N" || hemi == "S")
-                    lat = (hemi == "S") ? -value : value;
+                    lat = value;
                 else if (hemi == "E" || hemi == "W")
-                    lon = (hemi == "W") ? -value : value;
+                    lon = value;
             }
             if (lat.HasValue && lon.HasValue)
             {
@@ -290,13 +303,17 @@ namespace GroupMachine
                 if (!double.TryParse(m.Groups[2].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var min)) continue;
                 if (!double.TryParse(m.Groups[3].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var sec)) continue;
 
-                var value = deg + (min / 60.0) + (sec / 3600.0);
-                var hemi = m.Groups[4].Value.ToUpper(CultureInfo.CurrentCulture);
+                double value = deg + (min / 60.0) + (sec / 3600.0);
+                string hemi = m.Groups[4].Value.ToUpperInvariant();
+
+                // South and west are negative
+                if (hemi == "S" || hemi == "W")
+                    value = -value;
 
                 if (hemi == "N" || hemi == "S")
-                    lat = (hemi == "S") ? -value : value;
+                    lat = value;
                 else if (hemi == "E" || hemi == "W")
-                    lon = (hemi == "W") ? -value : value;
+                    lon = value;
             }
             if (lat.HasValue && lon.HasValue)
             {
@@ -310,48 +327,56 @@ namespace GroupMachine
         }
 
         /// <summary>
-        /// Given an ImageMetadata object, enriches it with a location name based on the latitude and longitude.
+        /// Sets the location name from the latitude and longitude.
         /// </summary>
-        /// <param name="metadata"></param>
+        /// <param name="metadata">The metadata object that LocationName is stored on.</param>
         public static void EnrichLocation(Globals.ImageMetadata metadata)
         {
-            // Technically (0,0) is a valid coordinate in the Gulf of Guinea, but since it's unlikely that
-            // anyone will take a photo there, we'll treat it as the value for "no location data".
-            if (metadata.Latitude != 0 && metadata.Longitude != 0 && Globals.GeoNamesLookup != null)
+            if (!metadata.HasLocation || Globals.GeoNamesLookup == null)
+                return;
+
+            GeoNamesLookup.Place? place;
+            try
             {
-                try
-                {
-                    var place = Globals.GeoNamesLookup.FindNearest(metadata.Latitude, metadata.Longitude);
-                    if (place != null)
-                        metadata.LocationName = place?.Name;
-                }
-                catch (Exception ex)
-                {
-                    Logger.Write($"Geo lookup failed for {Path.GetFileName(metadata.FileName)}: {ex.Message}", true);
-                }
+                place = Globals.GeoNamesLookup.FindNearest(metadata.Latitude, metadata.Longitude);
             }
+            catch (Exception ex)
+            {
+                Logger.Write($"Geo lookup failed for {Path.GetFileName(metadata.FileName)}: {ex.Message}", true);
+                return;
+            }
+
+            if (place != null)
+                metadata.LocationName = place.Name;
         }
 
         /// <summary>
-        /// Given a file path, retrieves the fallback timestamp based on the file's creation time or last write time.
+        /// Returns the earlier of the file's creation time and last write time.
         /// </summary>
-        /// <param name="filePath"></param>
-        /// <returns></returns>
+        /// <param name="filePath">The path to the file.</param>
+        /// <returns>The earlier of the file's creation time and last write time.</returns>
         private static DateTime GetFallbackTimestamp(string filePath)
         {
-            var creationTime = File.GetCreationTime(filePath);
-            var lastWriteTime = File.GetLastWriteTime(filePath);
-            var fallback = creationTime < lastWriteTime ? creationTime : lastWriteTime;
+            DateTime creationTime = File.GetCreationTime(filePath);
+            DateTime lastWriteTime = File.GetLastWriteTime(filePath);
 
-            Logger.Write($"Falling back to {(fallback == creationTime ? "creation time" : "last write time")} in {Path.GetFileName(filePath)}: {fallback}", true);
+            DateTime fallback = lastWriteTime;
+            string fallbackSource = "last write time";
+            if (creationTime < lastWriteTime)
+            {
+                fallback = creationTime;
+                fallbackSource = "creation time";
+            }
+
+            Logger.Write($"Falling back to {fallbackSource} in {Path.GetFileName(filePath)}: {fallback}", true);
             return fallback;
         }
 
         /// <summary>
-        /// Returns whether the file is a media file (photo or video) that we are interested in based on its extension.
+        /// Returns whether the file is a photo or video that has not been excluded, going by its extension.
         /// </summary>
         /// <param name="filePath">The path to the file to check.</param>
-        /// <returns></returns>
+        /// <returns>True if the extension is a photo or video type that has not been excluded.</returns>
         public static bool IsMediaFile(string filePath)
         {
             string ext = Path.GetExtension(filePath);
@@ -373,11 +398,11 @@ namespace GroupMachine
         /// frequently occurring location names. Ties in frequency are resolved by
         /// the order of first appearance.
         /// </summary>
-        /// <param name="items"></param>
-        /// <returns></returns>
+        /// <param name="items">The media files in the album, in date order.</param>
+        /// <returns>The album name, for example "Paris and Versailles", with the append format applied if there is one.</returns>
         public static string GenerateAlbumNameFromLocations(List<Globals.ImageMetadata> items)
         {
-            const int maxLocations = 4;
+            const int MaxLocations = 4;
 
             var filteredLocations = items
                 .Select(p => p.LocationName?.Trim())
@@ -385,7 +410,7 @@ namespace GroupMachine
                 .ToList();
 
             // Count frequencies
-            var locationCounts = new Dictionary<string, int>();
+            Dictionary<string, int> locationCounts = [];
             foreach (var loc in filteredLocations)
                 if (loc != null)
                     locationCounts[loc] = locationCounts.GetValueOrDefault(loc) + 1;
@@ -393,13 +418,13 @@ namespace GroupMachine
             // Identify top N frequent locations
             var topLocations = locationCounts
                 .OrderByDescending(kvp => kvp.Value)
-                .Take(maxLocations)
+                .Take(MaxLocations)
                 .Select(kvp => kvp.Key)
                 .ToHashSet();
 
             // Preserve order of first appearance, filtering only top locations
-            var orderedTopLocations = new List<string>();
-            var seen = new HashSet<string>();
+            List<string> orderedTopLocations = [];
+            HashSet<string> seen = [];
 
             foreach (var loc in filteredLocations)
             {
@@ -417,7 +442,7 @@ namespace GroupMachine
             // Append the date if specified
             if (!string.IsNullOrEmpty(Globals.AppendFormat) && items.Count > 0)
             {
-                var firstDate = items[0].DateCreated;
+                DateTime firstDate = items[0].DateCreated;
                 albumName += $" ({firstDate.ToString(Globals.AppendFormat, CultureInfo.CurrentCulture)})";
             }
 
@@ -436,9 +461,15 @@ namespace GroupMachine
                 return;  // Distance threshold is zero, so skip imputation
 
             // Count items with missing/invalid GPS
-            int count = Globals.ImageMetadataList.Count(x => x.Latitude == 0 && x.Longitude == 0);
+            int count = Globals.ImageMetadataList.Count(x => !x.HasLocation);
+
+            // If this is zero, then everything has GPS data, so there is nothing to do
             if (count == 0)
-                return;  // No missing/invalid GPS data, nothing to do
+                return;
+
+            // If all the files are missing/invalid, then we cannot impute anything
+            if (count == Globals.ImageMetadataList.Count)
+                return; 
 
             Logger.Write($"Inferring missing/invalid GPS data for {GrammarHelper.Pluralise(count, "file", "files")}...");
 
@@ -449,7 +480,7 @@ namespace GroupMachine
                 var curr = Globals.ImageMetadataList[i];
 
                 // Skip if GPS already present
-                if (curr.Latitude != 0 || curr.Longitude != 0)
+                if (curr.HasLocation)
                     continue;
 
                 // Find previous anchor within threshold
@@ -457,8 +488,12 @@ namespace GroupMachine
                 for (int j = i - 1; j >= 0; j--)
                 {
                     var candidate = Globals.ImageMetadataList[j];
-                    if ((candidate.Latitude != 0 || candidate.Longitude != 0) &&
-                        (curr.DateCreated - candidate.DateCreated) <= threshold)
+
+                    // The list is sorted by date, so everything earlier is also too far away
+                    if ((curr.DateCreated - candidate.DateCreated) > threshold)
+                        break;
+
+                    if (candidate.HasLocation)
                     {
                         prevAnchor = candidate;
                         break;
@@ -470,28 +505,28 @@ namespace GroupMachine
                 for (int j = i + 1; j < Globals.ImageMetadataList.Count; j++)
                 {
                     var candidate = Globals.ImageMetadataList[j];
-                    if ((candidate.Latitude != 0 || candidate.Longitude != 0) &&
-                        (candidate.DateCreated - curr.DateCreated) <= threshold)
+
+                    // The list is sorted by date, so everything later is also too far away
+                    if ((candidate.DateCreated - curr.DateCreated) > threshold)
+                        break;
+
+                    if (candidate.HasLocation)
                     {
                         nextAnchor = candidate;
                         break;
                     }
                 }
 
-                // No anchor within threshold, so skip imputation
-                if (prevAnchor == null && nextAnchor == null)
-                    continue;
-
                 // Now lets pick the closest anchor
                 Globals.ImageMetadata? chosenAnchor;
                 Globals.ImageMetadata? rejectedAnchor = null;
-                TimeSpan timeGap = TimeSpan.Zero;
+                TimeSpan timeGap;
 
                 // If we have both anchors, pick the closest one
                 if (prevAnchor != null && nextAnchor != null)
                 {
-                    var prevDiff = (curr.DateCreated - prevAnchor.DateCreated).Duration();
-                    var nextDiff = (nextAnchor.DateCreated - curr.DateCreated).Duration();
+                    TimeSpan prevDiff = (curr.DateCreated - prevAnchor.DateCreated).Duration();
+                    TimeSpan nextDiff = (nextAnchor.DateCreated - curr.DateCreated).Duration();
 
                     if (prevDiff <= nextDiff)
                     {
@@ -516,9 +551,8 @@ namespace GroupMachine
                     chosenAnchor = nextAnchor;
                     timeGap = (nextAnchor.DateCreated - curr.DateCreated).Duration();
                 }
-                else  // Neither previous nor next anchor available, should never happen due to earlier check
+                else  // Neither anchor is within the time threshold, so there is nothing to impute from
                 {
-                    // This is to satisfy the compiler
                     continue;
                 }
 
@@ -534,7 +568,7 @@ namespace GroupMachine
 
                 if (rejectedAnchor != null)
                 {
-                    var rejectedGap = (curr.DateCreated - rejectedAnchor.DateCreated).Duration();
+                    TimeSpan rejectedGap = (curr.DateCreated - rejectedAnchor.DateCreated).Duration();
                     logMsg += $", rejected {Path.GetFileName(rejectedAnchor.FileName)}: Name={rejectedAnchor.LocationName} ({rejectedGap:hh\\:mm\\:ss})";
                 }
 
@@ -543,15 +577,13 @@ namespace GroupMachine
         }
 
         /// <summary>
-        /// Determines whether the specified latitude and longitude values represent a valid geographic coordinate.
+        /// Returns whether the latitude and longitude form a usable coordinate. (0, 0) is treated as invalid, even
+        /// though it is within range, because it means there is no location. Whether the
+        /// coordinate is on land or water is not checked.
         /// </summary>
-        /// <remarks>The coordinate (0, 0) is considered invalid, even though it falls within the valid
-        /// latitude and longitude ranges. This method does not check for additional geographic constraints, such as
-        /// whether the coordinate corresponds to land or water.</remarks>
         /// <param name="latitude">The latitude component of the coordinate, in degrees. Must be in the range -90 to 90.</param>
         /// <param name="longitude">The longitude component of the coordinate, in degrees. Must be in the range -180 to 180.</param>
-        /// <returns>true if both latitude and longitude are within their valid ranges and the coordinate is not (0, 0);
-        /// otherwise, false.</returns>
+        /// <returns>True if both values are within their valid ranges and the coordinate is not (0, 0).</returns>
         private static bool IsValidLatitudeLongitude(double latitude, double longitude)
         {
             return latitude >= -90 && latitude <= 90
@@ -559,17 +591,19 @@ namespace GroupMachine
                     && !(latitude == 0 && longitude == 0);
         }
 
-        // Regular expressions for matching lat/long within video content
-
-        [GeneratedRegex(@"([+-]\d{1,2}(?:\.\d+)?)\s*,?\s*([+-]\d{1,3}(?:\.\d+)?)")]
+        /// <summary>Matches an ISO 6709 location string, such as +22.3193+114.1694/.</summary>
+        [GeneratedRegex(@"^([+-]\d{1,2}(?:\.\d+)?)\s*,?\s*([+-]\d{1,3}(?:\.\d+)?)(?:[+-]\d+(?:\.\d+)?)?/?$")]
         private static partial Regex Iso6709();
 
+        /// <summary>Matches decimal degrees with hemisphere letters, such as 22.3193 N, 114.1694 E.</summary>
         [GeneratedRegex(@"(-?\d{1,2}(?:\.\d+)?)\s*([NS])[, ]+\s*(-?\d{1,3}(?:\.\d+)?)\s*([EW])", RegexOptions.IgnoreCase, "en-GB")]
         private static partial Regex DecimalWithHemisphere();
 
+        /// <summary>Matches degrees and decimal minutes with a hemisphere letter, such as 22,19.16N.</summary>
         [GeneratedRegex(@"(\d{1,3}),(\d{1,2}(?:\.\d+)?)\s*([NSEW])", RegexOptions.IgnoreCase, "en-GB")]
         private static partial Regex DegreesDecimalMinutes();
 
+        /// <summary>Matches degrees, minutes and seconds, such as 22 deg 19' 9.5" N.</summary>
         [GeneratedRegex(@"(\d{1,3})\s*deg\s*(\d{1,2})'\s*(\d{1,2}(?:\.\d+)?)""\s*([NSEW])", RegexOptions.IgnoreCase, "en-GB")]
         private static partial Regex DegreesMinutesSeconds();
     }

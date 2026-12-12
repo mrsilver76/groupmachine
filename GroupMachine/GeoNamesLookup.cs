@@ -1,6 +1,6 @@
 ﻿/*
  * GroupMachine - Groups photos and videos into albums (folders) based on time & location changes.
- * Copyright (c) 2025-2026 Richard Lawrence
+ * Copyright (c) 2025 Richard Lawrence
  * http://github.com/mrsilver76/groupmachine/
  *
  * This program is free software: you can redistribute it and/or modify
@@ -17,7 +17,6 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-using NetTopologySuite;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Index.Strtree;
 using System.Globalization;
@@ -29,14 +28,23 @@ namespace GroupMachine
     /// </summary>
     internal sealed class GeoNamesLookup
     {
-        private readonly STRtree<Place> _index = new();  // Spatial index for fast lookups
-        private static readonly HashSet<string> AdminFeatureCodes = ["ADM3", "ADM4"];  // Administrative features we care about
-        private static readonly GeometryFactory _geometryFactory = NtsGeometryServices.Instance.CreateGeometryFactory(srid: 4326);  // WGS84 coordinate system
+        /// <summary>Spatial index of the GeoNames places, for fast lookups.</summary>
+        private readonly STRtree<Place> _index = new();
 
-        private static readonly STRtree<Coordinate> _photoTree = new();  // Spatial index for photo locations to filder out geonames places
+        /// <summary>Spatial index of the photo locations, used to skip GeoNames places that are far from every photo.</summary>
+        private static readonly STRtree<Coordinate> _photoTree = new();
+
+        /// <summary>Widest search distance in km. The last search tier uses it, and so does the check on whether to load a place.</summary>
+        private const double MaxSearchKm = 100.0;
+
+        /// <summary>Size in degrees of the box used to pick candidates from the spatial index. See CandidateBoxes.</summary>
+        private const double SearchBoxDegrees = 5.0;
+
+        /// <summary>A place found by a search, with its distance from the search point in kilometres.</summary>
+        private sealed record PlaceDistance(Place Place, double Distance);
 
         /// <summary>
-        /// Represents a geographic place with coordinates, population, and feature info.
+        /// A GeoNames place.
         /// </summary>
         internal sealed record Place
         {
@@ -65,63 +73,67 @@ namespace GroupMachine
             public string? FeatureCode { get; init; }
         }
 
-        // Feature codes for different levels of places. These will be used to prioritise which place to use when multiple are found nearby
-        // based on the user defined LocationPrecision value.
+        /// <summary>Populated places used at precision 1: capitals, regional seats and other towns.</summary>
         private static readonly HashSet<string> Level1PlaceCodes = new(StringComparer.OrdinalIgnoreCase) { "PPLC", "PPLA", "PPLA2", "PPL" };
+
+        /// <summary>Region codes used at precision 1: ADM2 and ADM3.</summary>
         private static readonly HashSet<string> Level1AdminCodes = new(StringComparer.OrdinalIgnoreCase) { "ADM2", "ADM3" };
+
+        /// <summary>Region codes used at precisions 2 and 3: ADM3 and ADM4.</summary>
         private static readonly HashSet<string> Level2AdminCodes = new(StringComparer.OrdinalIgnoreCase) { "ADM3", "ADM4" };
+
+        /// <summary>Country code (PCLI), allowed as a region at every precision so a photo with nothing smaller nearby can still be named.</summary>
         private static readonly HashSet<string> FallbackAdminCodes = new(StringComparer.OrdinalIgnoreCase) { "PCLI" };
 
         /// <summary>
-        /// A set of feature codes that are considered relevant for tourist spots and would typcally be used in the name of an album or photo collection.
+        /// Feature codes for landmarks that are worth naming an album after.
         /// </summary>
         private static readonly HashSet<string> AllowedSpotFeatures =
             [
             // Iconic cultural landmarks
             "S.CSTL",    // castle
-	        "S.MNMT",    // monument
-	        "S.PAL",     // palace
-	        "S.TMPL",    // temple
-	        "S.MSQE",    // mosque
-	        "S.CH",      // church
-	        "S.THTR",    // theatre
-	        "S.OPRA",    // opera house
+            "S.MNMT",    // monument
+            "S.PAL",     // palace
+            "S.TMPL",    // temple
+            "S.MSQE",    // mosque
+            "S.CH",      // church
+            "S.THTR",    // theatre
+            "S.OPRA",    // opera house
 
-	        // Historical and archaeological
-	        "S.HSTS",    // historical site
-	        "S.ANS",     // archaeological site
-	        "S.RUIN",    // ruin
-	        "S.TMB",     // tomb
-	        "S.PYRS",    // pyramids
+            // Historical and archaeological
+            "S.HSTS",    // historical site
+            "S.ANS",     // archaeological site
+            "S.RUIN",    // ruin
+            "S.TMB",     // tomb
+            "S.PYRS",    // pyramids
 
-	        // Natural or urban landmarks
-	        "S.LTHSE",   // lighthouse
-	        "S.TOWR",    // tower
-	        "S.ARCH",    // arch
-	        "S.CAVE",    // cave
-	        "S.PIER",    // pier
-	        "S.QUAY",    // quay
-	        "S.GDN",     // garden
-	        "S.SQR",     // public square
+            // Natural or urban landmarks
+            "S.LTHSE",   // lighthouse
+            "S.TOWR",    // tower
+            "S.ARCH",    // arch
+            "S.CAVE",    // cave
+            "S.PIER",    // pier
+            "S.QUAY",    // quay
+            "S.GDN",     // garden
+            "S.SQR",     // public square
 
-	        // Iconic institutions or activities
-	        "S.MUS",     // museum
-	        "S.ZOO",     // zoo
-	        "S.UNIV",    // university (famous ones)
-	        "S.LIBR",    // library (public-facing only, e.g. British Library)
-	        "S.STDM",    // stadium
-	        "S.RECG",    // golf course
-	        "S.MAR",     // marina
-	        "S.RSRT",    // resort
-	        "S.SPA",     // spa
-	        "S.MSSN",    // religious mission (if visible)
-	        "S.SHRN",    // shrine
+            // Iconic institutions or activities
+            "S.MUS",     // museum
+            "S.ZOO",     // zoo
+            "S.UNIV",    // university (famous ones)
+            "S.LIBR",    // library (public-facing only, e.g. British Library)
+            "S.STDM",    // stadium
+            "S.RECG",    // golf course
+            "S.MAR",     // marina
+            "S.RSRT",    // resort
+            "S.SPA",     // spa
+            "S.MSSN",    // religious mission (if visible)
+            "S.SHRN",    // shrine
         ];
 
         /// <summary>
-        /// A set of feature codes that are considered relevant for hydrographic features, such as seas, gulfs and straits.
+        /// Feature codes for seas, gulfs and straits.
         /// </summary>
-
         private static readonly HashSet<string> AllowedHydrographicFeatures =
         [
             "SEA",       // sea
@@ -131,13 +143,12 @@ namespace GroupMachine
 
         /// <summary>
         /// Loads a GeoNames database from the specified file and populates the spatial index with relevant places.
+        /// The file is read line by line. Entries without valid coordinates, or without a relevant feature class and
+        /// code, are skipped, and a progress bar shows how far through the file it is.
         /// </summary>
-        /// <remarks>This method reads the specified file line by line, parses the data, and filters out
-        /// irrelevant or invalid entries. Only places with valid coordinates and relevant feature classes and codes are
-        /// added to the spatial index. The method uses a progress bar to indicate the loading and processing
-        /// progress.</remarks>
         /// <param name="filePath">The path to the GeoNames database file. The file must be a tab-delimited text file.</param>
-        public void LoadFromFile(string filePath)
+        /// <returns>False if the database has no places near the media (already reported), true otherwise.</returns>
+        public bool LoadFromFile(string filePath)
         {
             // First build a spatial index of all the photo locations so we can filter out GeoNames places that
             // are too far away from any media content
@@ -170,8 +181,8 @@ namespace GroupMachine
                     if (parts.Length < 16)
                         continue;
 
-                    var featureClass = parts[6];
-                    var featureCode = parts[7];
+                    string featureClass = parts[6];
+                    string featureCode = parts[7];
 
                     // Don't add this to the database if it's not a feature class or code we're interested in
                     if (!IsRelevantFeature(featureClass, featureCode))
@@ -189,6 +200,10 @@ namespace GroupMachine
                     if (!IsRelevantPlace(lat, lon))
                         continue;
 
+                    // Population is optional in the GeoNames file, so treat a missing or bad value as zero
+                    if (!int.TryParse(parts[14], NumberStyles.Integer, CultureInfo.InvariantCulture, out int population))
+                        population = 0;
+
                     // Add to places database
                     var place = new Place
                     {
@@ -197,7 +212,7 @@ namespace GroupMachine
                         Longitude = lon,
                         Admin1 = parts[10],
                         Country = parts[8],
-                        Population = int.TryParse(parts[14], out var pop) ? pop : 0,
+                        Population = population,
                         FeatureClass = featureClass,
                         FeatureCode = featureCode
                     };
@@ -212,39 +227,34 @@ namespace GroupMachine
             ProgressBar.Stop();
             Logger.Write($"Loaded {GrammarHelper.Pluralise(count, "relevant place", "relevant places")} from {GrammarHelper.Pluralise(total, "entry", "entries")}.");
 
-            // If the count is zero then the selected GeoNames database does not cover the locations in the media. There's
-            // no point trying to continue because the user will end up with date ranges, which can be achieved by not using
-            // a GeoNames database at all. 
+            // If the count is zero then the selected GeoNames database does not cover the locations in the media (Program
+            // only gets here if some of the media has GPS data). There's no point trying to continue because the user will
+            // end up with date ranges, which can be achieved by not using a GeoNames database at all.
 
             if (count == 0)
             {
                 Console.WriteLine();
                 Console.ForegroundColor = ConsoleColor.Red;
-                Console.WriteLine($"  ⚠️ No matching places were found in the GeoNames database!");
+                Console.WriteLine("  ⚠️ No matching places were found in the GeoNames database!");
                 Console.ResetColor();
                 Console.WriteLine("      The selected database is probably for the wrong country.");
-                Console.WriteLine($"      Try the 'allCountries' database for worldwide coverage.");
-                Environment.Exit(-1);
+                Console.WriteLine("      Try the 'allCountries' database for worldwide coverage.");
+                return false;
             }
 
             Logger.Write("Building spatial index...");
             _index.Build();
+            return true;
         }
 
         /// <summary>
-        /// Determines whether the specified feature class and feature code represent a relevant feature based on the
-        /// current location precision level.
+        /// Returns whether a place with this feature class and code is used at the current location precision
+        /// level. Level 1 includes only major places and administrative regions, level 2
+        /// includes all places and more administrative regions, and level 3 also includes selected spot features.
         /// </summary>
-        /// <remarks>The relevance of a feature is determined by the global location precision level,
-        /// which affects the inclusion of certain feature classes and codes. For example: <list type="bullet"> <item>
-        /// <description>Level 1 precision includes only major places and administrative regions.</description> </item>
-        /// <item> <description>Level 2 precision includes places, administrative regions, and additional
-        /// features.</description> </item> <item> <description>Level 3 precision includes places, administrative
-        /// regions, and selected spot features.</description> </item> </list></remarks>
         /// <param name="fc">The feature class, represented as a single character (e.g., "P" for places, "A" for administrative regions).</param>
-        /// <param name="fcode">The feature code, which provides additional specificity within the feature class.</param>
-        /// <returns><see langword="true"/> if the feature class and feature code are considered relevant for the current
-        /// location precision level; otherwise, <see langword="false"/>.</returns>
+        /// <param name="fcode">The feature code within the class, for example "PPL".</param>
+        /// <returns>True if the feature is relevant at the current location precision level.</returns>
         private static bool IsRelevantFeature(string fc, string fcode)
         {
             return Globals.LocationPrecision switch
@@ -278,16 +288,14 @@ namespace GroupMachine
         }
 
         /// <summary>
-        /// Builds a spatial index of photo locations from the global image metadata list. This index is used to filter out
-        /// loading GeoNames places that are too far away from any media content. Only images with valid GPS coordinates are
-        /// included in the index.
+        /// Builds a spatial index of the photos that have GPS, so that places far from any media are not loaded.
         /// </summary>
         private static void BuildPhotoTree()
         {
             foreach (var image in Globals.ImageMetadataList)
             {
                 // Ignore missing/invalid GPS coordinates
-                if (image.Latitude == 0 && image.Longitude == 0)
+                if (!image.HasLocation)
                     continue;
 
                 var coordinate = new Coordinate(image.Longitude, image.Latitude);
@@ -305,31 +313,31 @@ namespace GroupMachine
         }
 
         /// <summary>
-        /// Determines whether a given latitude and longitude are within 1 degree of any photo location in the spatial index.
-        /// If they are then the place is considered relevant and will be loaded from the GeoNames database. This helps
-        /// to filter out places that are too far away from any media content.
+        /// Returns whether a point is within MaxSearchKm of any photo location in the spatial index. Places farther
+        /// away are not loaded.
         /// </summary>
-        /// <remarks>+/- 1 degree is a rough approximation of 111 km.</remarks>
-        /// <param name="lat"></param>
-        /// <param name="lon"></param>
-        /// <returns></returns>
+        /// <param name="lat">The latitude of the place, in decimal degrees.</param>
+        /// <param name="lon">The longitude of the place, in decimal degrees.</param>
+        /// <returns>True if a photo was taken within MaxSearchKm of the place.</returns>
         private static bool IsRelevantPlace(double lat, double lon)
         {
-            var env = new Envelope(
-                lon - 1.0,
-                lon + 1.0,
-                lat - 1.0,
-                lat + 1.0);
+            foreach (var box in CandidateBoxes(lat, lon))
+            {
+                foreach (var photo in _photoTree.Query(box))
+                {
+                    // Coordinate.X is the longitude and Coordinate.Y is the latitude
+                    if (GeoUtils.Haversine(lat, lon, photo.Y, photo.X) <= MaxSearchKm)
+                        return true;
+                }
+            }
 
-            return _photoTree.Query(env).Any();
+            return false;
         }
 
         /// <summary>
-        /// Finds the most appropriate nearby GeoNames place for the specified coordinates.
-        /// The search uses a tiered approach, prioritising visible landmarks, nearby places,
-        /// and then broader geographic features when no more specific location can be found.
-        /// The fallback prioritises preferred hydrographic features such as seas, gulfs and
-        /// straits, followed by administrative regions and populated places.
+        /// Finds the place to name a location after. It tries a landmark within 100 m (location precision 3
+        /// only), then a local feature within 1 km, then a populated place within 10 km. Failing that, it takes
+        /// the nearest hydrographic feature, administrative region or populated place within 100 km, in that order.
         /// </summary>
         /// <param name="latitude">The latitude of the location to search.</param>
         /// <param name="longitude">The longitude of the location to search.</param>
@@ -340,20 +348,13 @@ namespace GroupMachine
             // calculations, but for now it's clear, works well and (thankfully) is extremely fast
             // at looking up places in the spatial index.
 
-            var point = _geometryFactory.CreatePoint(new Coordinate(longitude, latitude));
-
             // First try to find interesting landmarks (spot features) within 100 m that are
             // likely to be the subject of a photo or video. If you can see it, then it's
             // probably worth naming the album after it.
 
-            if (Globals.LocationPrecision == 3) // Only level 3 precision loads spot features
+            if (Globals.LocationPrecision == 3)  // Only level 3 precision loads spot features
             {
-                var landmark = QueryNearby(point, 0.001)
-                    .Select(p => new
-                    {
-                        Place = p,
-                        Distance = GeoUtils.Haversine(latitude, longitude, p.Latitude, p.Longitude)
-                    })
+                var landmark = QueryNearby(latitude, longitude, 0.1)
                     .Where(x =>
                         x.Place.FeatureClass == "S" &&
                         AllowedSpotFeatures.Contains($"{x.Place.FeatureClass}.{x.Place.FeatureCode}"))
@@ -368,12 +369,7 @@ namespace GroupMachine
             // Administrative regions, hydrographic features and spot features are
             // deliberately excluded from this search.
 
-            var localFeature = QueryNearby(point, 0.01)
-                .Select(p => new
-                {
-                    Place = p,
-                    Distance = GeoUtils.Haversine(latitude, longitude, p.Latitude, p.Longitude)
-                })
+            var localFeature = QueryNearby(latitude, longitude, 1.0)
                 .Where(x => x.Place.FeatureClass == "L")
                 .OrderBy(x => x.Distance)
                 .FirstOrDefault();
@@ -383,12 +379,7 @@ namespace GroupMachine
 
             // If no local feature was found, look for the nearest populated place within 10 km.
 
-            var nearbySettlement = QueryNearby(point, 0.1)
-                .Select(p => new
-                {
-                    Place = p,
-                    Distance = GeoUtils.Haversine(latitude, longitude, p.Latitude, p.Longitude)
-                })
+            var nearbySettlement = QueryNearby(latitude, longitude, 10.0)
                 .Where(x => x.Place.FeatureClass == "P")
                 .OrderBy(x => x.Distance)
                 .FirstOrDefault();
@@ -396,19 +387,10 @@ namespace GroupMachine
             if (nearbySettlement != null)
                 return nearbySettlement.Place;
 
-            // As a final fallback, search within 100 km and prefer:
-            //   1. Hydrographic features (H)
-            //   2. Populated places (P)
-            //   3. Administrative regions (A)
-            //
-            // Within each category, the nearest feature wins.
+            // As a final fallback, search within 100 km. Hydrographic features come first, then administrative
+            // regions, then populated places. Within each type the nearest one wins.
 
-            var regionalCandidates = QueryNearby(point, 1.0)
-                .Select(p => new
-                {
-                    Place = p,
-                    Distance = GeoUtils.Haversine(latitude, longitude, p.Latitude, p.Longitude)
-                })
+            var regionalCandidates = QueryNearby(latitude, longitude, MaxSearchKm)
                 .OrderBy(x => x.Distance)
                 .ToList();
 
@@ -432,8 +414,7 @@ namespace GroupMachine
 
             // If no administrative region found, check for the nearest populated place
 
-            var populatedPlace = regionalCandidates
-                .FirstOrDefault(x => x.Place.FeatureClass == "P");
+            var populatedPlace = regionalCandidates.FirstOrDefault(x => x.Place.FeatureClass == "P");
 
             if (populatedPlace != null)
                 return populatedPlace.Place;
@@ -445,53 +426,57 @@ namespace GroupMachine
         }
 
         /// <summary>
-        /// Given a point and a radius in degrees, query the spatial index for places within that radius.
+        /// Returns the search box (or boxes) around a point. The spatial index can only be asked for everything
+        /// inside a rectangle, not everything within a distance, so we ask for a rectangle that is bigger than we
+        /// need and check the real distance afterwards. SearchBoxDegrees of latitude is about 555 km, far more than
+        /// MaxSearchKm. Degrees of longitude get shorter towards the poles, so the box only covers MaxSearchKm of
+        /// longitude up to about 80 degrees north or south.
+        /// Near the +/-180 degree line, a place can be close by but have a longitude of the opposite sign, so a
+        /// second box shifted by 360 degrees is added to catch it. The boxes never overlap, so a place cannot be
+        /// returned twice.
         /// </summary>
-        /// <param name="point"></param>
-        /// <param name="radiusDegrees"></param>
-        /// <returns></returns>
-        private List<Place> QueryNearby(Point point, double radiusDegrees)
+        /// <param name="lat">The latitude of the point, in decimal degrees.</param>
+        /// <param name="lon">The longitude of the point, in decimal degrees.</param>
+        /// <returns>One box, or two if the search crosses the +/-180 degree line.</returns>
+        private static List<Envelope> CandidateBoxes(double lat, double lon)
         {
-            var env = new Envelope(
-                point.X - radiusDegrees, point.X + radiusDegrees,
-                point.Y - radiusDegrees, point.Y + radiusDegrees);
+            double west = lon - SearchBoxDegrees;
+            double east = lon + SearchBoxDegrees;
+            double south = lat - SearchBoxDegrees;
+            double north = lat + SearchBoxDegrees;
 
-            return [.. _index.Query(env)];
-        }
-    }
+            List<Envelope> boxes = [new(west, east, south, north)];
 
-    /// <summary>
-    /// Utility class for geographic calculations.
-    /// </summary>
-    internal static class GeoUtils
-    {
-        /// <summary>
-        /// Given two latitude/longitude pairs, calculate the Haversine distance between them.
-        /// </summary>
-        /// <param name="lat1"></param>
-        /// <param name="lon1"></param>
-        /// <param name="lat2"></param>
-        /// <param name="lon2"></param>
-        /// <returns></returns>
-        public static double Haversine(double lat1, double lon1, double lat2, double lon2)
-        {
-            const double R = 6371; // Earth radius in km
-            double dLat = ToRad(lat2 - lat1);
-            double dLon = ToRad(lon2 - lon1);
+            if (west < -180.0)
+                boxes.Add(new Envelope(west + 360.0, east + 360.0, south, north));
+            if (east > 180.0)
+                boxes.Add(new Envelope(west - 360.0, east - 360.0, south, north));
 
-            double a = Math.Sin(dLat / 2) * Math.Sin(dLat / 2) +
-                       Math.Cos(ToRad(lat1)) * Math.Cos(ToRad(lat2)) *
-                       Math.Sin(dLon / 2) * Math.Sin(dLon / 2);
-
-            double c = 2 * Math.Atan2(Math.Sqrt(a), Math.Sqrt(1 - a));
-            return R * c;
+            return boxes;
         }
 
         /// <summary>
-        /// Converts an angle from degrees to radians.
+        /// Finds the places in the spatial index that are within a given distance of a point.
         /// </summary>
-        /// <param name="angle">The angle in degrees to be converted.</param>
-        /// <returns>The equivalent angle in radians.</returns>
-        private static double ToRad(double angle) => angle * Math.PI / 180.0;
+        /// <param name="latitude">The latitude of the point, in decimal degrees.</param>
+        /// <param name="longitude">The longitude of the point, in decimal degrees.</param>
+        /// <param name="radiusKm">The maximum distance, in kilometres.</param>
+        /// <returns>The places within the distance, each with its distance from the point in kilometres.</returns>
+        private List<PlaceDistance> QueryNearby(double latitude, double longitude, double radiusKm)
+        {
+            List<PlaceDistance> results = [];
+
+            foreach (var box in CandidateBoxes(latitude, longitude))
+            {
+                foreach (var place in _index.Query(box))
+                {
+                    double distance = GeoUtils.Haversine(latitude, longitude, place.Latitude, place.Longitude);
+                    if (distance <= radiusKm)
+                        results.Add(new PlaceDistance(place, distance));
+                }
+            }
+
+            return results;
+        }
     }
 }

@@ -1,6 +1,6 @@
 ﻿/*
  * GroupMachine - Groups photos and videos into albums (folders) based on time & location changes.
- * Copyright (c) 2025-2026 Richard Lawrence
+ * Copyright (c) 2025 Richard Lawrence
  * http://github.com/mrsilver76/groupmachine/
  *
  * This program is free software: you can redistribute it and/or modify
@@ -27,18 +27,23 @@ namespace GroupMachine
     /// </summary>
     internal static class Logger
     {
+        /// <summary>Writer for today's log file, or null when the logger is not open.</summary>
         private static StreamWriter? _writer;
-        private static bool _initialised;
-        private static readonly object _lock = new();
 
-        public static string? LogFilePath { get; private set; }  // Path to the current log file
+        /// <summary>True once Initialise has opened the log file, until the logger is closed.</summary>
+        private static bool _initialised;
+
+        /// <summary>Stops two threads using the log file at the same time.</summary>
+        private static readonly Lock _lock = new();
+
+        /// <summary>Path to the current log file.</summary>
+        public static string? LogFilePath { get; private set; }
 
         /// <summary>
-        /// Initialise the logger with the specified log folder path. This will create the folder if it doesn't exist,
-        /// open today's log file, and delete log files older than 14 days.
-        /// </summary> 
-        /// <param name="logFolderPath">Path to folder containing logs</param>
-        /// <exception cref="ArgumentException"></exception>
+        /// Creates the log folder if needed, opens today's log file and deletes logs older than 14 days. Does
+        /// nothing if the logger is already initialised. Throws an ArgumentException if the path is empty.
+        /// </summary>
+        /// <param name="logFolderPath">The folder that holds the log files.</param>
         public static void Initialise(string logFolderPath)
         {
             lock (_lock)
@@ -75,12 +80,13 @@ namespace GroupMachine
                 };
                 AppDomain.CurrentDomain.UnhandledException += (sender, e) =>
                 {
-                    // Make sure that the cursor is visible again if we crash
-                    Console.CursorVisible = true;
-                };
+                    // Record why we crashed (the log is the only record in scheduled or unattended use)
+                    Write($"Unhandled exception: {e.ExceptionObject}", true);
 
-                // Hide the console cursor to prevent it from distracting from log messages
-                //Console.CursorVisible = false;
+                    // Make sure that the cursor is visible again if we crash
+                    if (!Console.IsOutputRedirected)
+                        Console.CursorVisible = true;
+                };
 
                 _initialised = true;
             }
@@ -88,10 +94,10 @@ namespace GroupMachine
 
         /// <summary>
         /// Writes a message to the log file and optionally to the console. The message is timestamped with the current date and time.
+        /// Throws an InvalidOperationException if the logger has not been initialised.
         /// </summary>
         /// <param name="message">The message text to be logged.</param>
-        /// <param name="logOnly"><see langword="true"/> to skip the console and write to the log file only; <see langword="false"/> to output to both.</param>
-        /// <exception cref="InvalidOperationException">Thrown when the log file stream is unavailable or uninitialized.</exception>
+        /// <param name="logOnly">True to write to the log file only; false to write to the console as well.</param>
         public static void Write(string message, bool logOnly = false)
         {
             lock (_lock)
@@ -115,8 +121,9 @@ namespace GroupMachine
         /// </summary>
         private static void Shutdown()
         {
-            // Restore the console cursor visibility
-            Console.CursorVisible = true;
+            // Restore the console cursor visibility (not possible when output is redirected)
+            if (!Console.IsOutputRedirected)
+                Console.CursorVisible = true;
 
             lock (_lock)
             {

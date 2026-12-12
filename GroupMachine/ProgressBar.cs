@@ -3,41 +3,68 @@
  * An extremely simple console progress bar that displays progress, percentage complete,
  * and estimated time remaining. To use, set ProgressBar.Total to the total number of items
  * you will be processing, then call ProgressBar.Start() before starting, and ProgressBar.Stop()
- * when done. Update the value of ProgressBar.Completed as you process each item.
+ * when done. Call ProgressBar.Add (thread-safe) or set ProgressBar.Completed as you process each item.
  */
 
 namespace GroupMachine
 {
     /// <summary>
-    /// Provides functionality for displaying and managing a progress bar in the console.
+    /// Shows a progress bar in the console, with the percentage complete and an estimated time left. It is not
+    /// shown when the console output is redirected. To use it, set Total, call Start, add to Completed (or call Add) as work is done, then call Stop.
+    /// It is safe to use from several threads.
     /// </summary>
-    /// <remarks>The <see cref="ProgressBar"/> class is designed to visually represent the progress of a task
-    /// in the console. It supports updating the progress bar dynamically as tasks are completed and provides an
-    /// estimated time of completion (ETA) based on the progress rate. The progress bar is displayed only when the
-    /// console output is not redirected, and it automatically adjusts its display to fit within the console's buffer
-    /// width.  To use the progress bar: <list type="number"> <item>Set the <see cref="Total"/> property to the total
-    /// number of items to process.</item> <item>Call <see cref="Start"/> to initialize and display the progress
-    /// bar.</item> <item>Update the <see cref="Completed"/> property as tasks are completed.</item> <item>Call <see
-    /// cref="Stop"/> to finalize and remove the progress bar from the console.</item> </list> The progress bar is
-    /// thread-safe and ensures proper cleanup of resources when stopped.</remarks>
     internal static class ProgressBar
     {
+        /// <summary>Timer that redraws the bar every second, or null when the bar is not running.</summary>
         private static Timer? _timer;
-        private static readonly object _lock = new();
+
+        /// <summary>Stops Start, Stop and the redraw from running at the same time.</summary>
+        private static readonly Lock _lock = new();
+
+        /// <summary>UTC time the bar was started, used to estimate the time left. Null before Start.</summary>
         private static DateTime? _startTime;
-        private static readonly int _barWidth = 25;  // Default width of the progress bar
+
+        /// <summary>Text at the start of the line, before the bar.</summary>
+        private const string LinePrefix = "   Status: ";
+
+        /// <summary>The most columns the text after the bar can need. Used for ensuring a long ETA doesn't wrap.</summary>
+        private const int RightTextWidth = 34;
+
+        /// <summary>Smallest bar drawn, used when the terminal is very narrow.</summary>
+        private const int MinBarWidth = 10;
+
+        /// <summary>Line width used when the terminal width cannot be read.</summary>
+        private const int FallbackLineWidth = 70;
+
+        /// <summary>Backing field for Total.</summary>
+        private static long _total;
+
+        /// <summary>Backing field for Completed.</summary>
+        private static long _completed;
 
         /// <summary>The total number of items to process.</summary>
-        public static long Total { get; set; }
-        /// <summary>The number of items that have been processed.</summary>
-        public static long Completed { get; set; }
+        public static long Total
+        {
+            get => Interlocked.Read(ref _total);
+            set => Interlocked.Exchange(ref _total, value);
+        }
+
+        /// <summary>The number of items that have been processed. Use Add when several threads update it.</summary>
+        public static long Completed
+        {
+            get => Interlocked.Read(ref _completed);
+            set => Interlocked.Exchange(ref _completed, value);
+        }
+
+        /// <summary>Safe way to add the amount done to the total completed, when in a parallel loop.</summary>
+        /// <param name="amount">The amount to add.</param>
+        public static void Add(long amount) => Interlocked.Add(ref _completed, amount);
 
         /// <summary>
-        /// Starts the timer and initializes the progress tracking state.
+        /// Resets the completed count, records the start time and starts the timer that redraws the bar every second.
+        /// Does nothing if it is already started. If the console output is redirected, the count and start time
+        /// are reset but the bar is never drawn.
         /// </summary>
-        /// <remarks>This method ensures that the timer is started only once. It initializes the progress
-        /// tracking by resetting the completion count and setting the start time. If the console output is redirected,
-        /// the timer will not be started, and the console cursor visibility will remain unchanged.</remarks>
         public static void Start()
         {
             lock (_lock)
@@ -57,10 +84,9 @@ namespace GroupMachine
         }
 
         /// <summary>
-        /// Stops the timer and restores the console state.
+        /// Stops the timer, clears the progress bar from the console and shows the cursor again.
+        /// Does nothing if the bar is not running.
         /// </summary>
-        /// <remarks>This method disposes of the timer if it is active, clears the current console line, 
-        /// and makes the console cursor visible. If the timer is already null, the method does nothing.</remarks>
         public static void Stop()
         {
             lock (_lock)
@@ -76,48 +102,64 @@ namespace GroupMachine
         }
 
         /// <summary>
-        /// Updates the progress bar display in the console.
+        /// Redraws the progress bar in the console, and stops it once everything is complete.
         /// </summary>
-        /// <param name="_"></param>
+        /// <param name="_">Not used. It is the state argument that the timer callback requires.</param>
         private static void Update(object? _)
         {
             lock (_lock)
             {
-                if (Total == 0 || _startTime == null)
+                long total = Total;
+                long completed = Completed;
+
+                // Don't draw the bar if we don't know how many items there are, or if we haven't started yet.
+                if (total == 0 || _startTime == null)
                     return;
 
-                double pct = (double)Completed / Total;
+                // Calculate the percentage complete, clamping to 0 and 1 in case Completed > Total. This
+                // can happen if another file is added to the folder whilst we're processing, or if a file
+                // gets bigger while processing (e.g. a copy operation).
+                double pct = Math.Clamp((double)completed / total, 0, 1);
 
-                int filled = (int)(pct * _barWidth);
-                int empty = _barWidth - filled;
+                // Fill the terminal, leaving room for the worst-case percentage and ETA
+                int lineWidth = GetLineWidth();
+                int barWidth = lineWidth - LinePrefix.Length - 2 - RightTextWidth;
+                if (barWidth < MinBarWidth)
+                    barWidth = MinBarWidth;
+
+                int filled = (int)(pct * barWidth);
+                int empty = barWidth - filled;
 
                 string bar = "[" + new string('#', filled) + new string('.', empty) + "]";
 
                 string eta = "";
-                if (Completed >= 5 && pct >= 0.01)  // Only show ETA with enough data
-                    eta = CalculateEta();
+                if (completed >= 5 && pct >= 0.01)  // Only show ETA with enough data
+                    eta = CalculateEta(completed, total, _startTime.Value);
 
-                string line = $"   Status: {bar} {pct * 100:F0}% complete {eta}";
-                if (line.Length < 70)
-                    line = line.PadRight(70); // pad to prevent leftover chars
+                string line = $"{LinePrefix}{bar} {pct * 100:F0}% complete {eta}";
+                if (line.Length < lineWidth)
+                    line = line.PadRight(lineWidth);  // pad to prevent leftover chars
 
                 Console.Write("\r" + line);
                 Console.Out.Flush();
 
-                if (Completed >= Total)
+                if (completed >= total)
                     Stop();
             }
         }
 
         /// <summary>
-        /// Calculates the estimated time of arrival (ETA) based on the current progress.
+        /// Estimates the time left from the progress so far.
         /// </summary>
-        /// <returns></returns>
-        private static string CalculateEta()
+        /// <param name="completed">The amount processed so far.</param>
+        /// <param name="total">The total amount to process.</param>
+        /// <param name="startTime">When processing started (UTC).</param>
+        /// <returns>The time left in brackets, for example "(15 mins left)", rounded to a coarse step.</returns>
+        private static string CalculateEta(long completed, long total, DateTime startTime)
         {
-            TimeSpan elapsed = DateTime.UtcNow - _startTime!.Value;
-            double remainingItems = Total - Completed;
-            double secondsPerItem = elapsed.TotalSeconds / Completed;
+            TimeSpan elapsed = DateTime.UtcNow - startTime;
+            double remainingItems = Math.Max(0, total - completed);
+            double secondsPerItem = elapsed.TotalSeconds / completed;
             double remainingSeconds = remainingItems * secondsPerItem;
 
             TimeSpan remaining = TimeSpan.FromSeconds(remainingSeconds);
@@ -132,19 +174,35 @@ namespace GroupMachine
             return $"({Math.Ceiling(remaining.TotalMinutes / 15) * 15} mins left)";
         }
 
-
         /// <summary>
-        /// Clears the current console line by overwriting it with spaces.
+        /// Clears the current console line by overwriting it with spaces and returning the cursor to the start of the line.
         /// </summary>
-        /// <remarks>This method resets the content of the current console line by filling it with spaces 
-        /// and moving the cursor back to the start of the line. It assumes the console buffer width  is sufficient to
-        /// overwrite the entire line.</remarks>
         private static void ClearLine()
         {
-            int width = Console.BufferWidth;
-            if (width > 70) width = 70;
+            int width = GetLineWidth();
 
-            Console.Write($"\r{new string(' ', width - 1)}\r");
+            // Don't do anything with really narrow terminals.
+            if (width < 1)
+                return;
+
+            Console.Write($"\r{new string(' ', width)}\r");
+        }
+
+        /// <summary>
+        /// Gets the number of columns the bar line may use. This is one less than the terminal width, because
+        /// writing into the last column can make some terminals wrap.
+        /// </summary>
+        /// <returns>The usable line width, or FallbackLineWidth if the terminal width cannot be read.</returns>
+        private static int GetLineWidth()
+        {
+            try
+            {
+                return Console.BufferWidth - 1;
+            }
+            catch (Exception)
+            {
+                return FallbackLineWidth;
+            }
         }
     }
 }

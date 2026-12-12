@@ -1,5 +1,5 @@
 # PowerShell script to build and package a C# project for multiple architectures
-# Version 1.0.6 - 20th July 2026
+# Version 1.0.7 - 12th October 2026
 
 # === User Configurable Section ===
 
@@ -128,6 +128,10 @@ function ArchiveFolderExcludingPdb {
 }
 
 # === Main Script ===
+
+# Work from the script's own folder (the project folder), so the script can
+# be started from anywhere.
+Set-Location -LiteralPath $PSScriptRoot
 
 # Set the architecture list based either on the command line or, if empty,
 # from the default list.

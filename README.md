@@ -1,10 +1,9 @@
 # <img src="https://raw.githubusercontent.com/mrsilver76/groupmachine/refs/heads/main/GroupMachine/GroupMachine.ico" width="48" height="48"> GroupMachine
 
-<p><img src="https://img.shields.io/badge/Windows-supported-0078D6?logo=windows&logoColor=white" alt="Windows"> <img src="https://img.shields.io/badge/Linux-supported-FCC624?logo=linux&logoColor=black" alt="Linux"> <img src="https://img.shields.io/badge/macOS-supported-000000?logo=apple&logoColor=white" alt="macOS"> <img src="https://img.shields.io/badge/.NET-8.0-512BD4?logo=dotnet&logoColor=white" alt=".NET 8"> 
+<p><img src="https://img.shields.io/badge/Windows-supported-0078D6?logo=windows&logoColor=white" alt="Windows"> <img src="https://img.shields.io/badge/Linux-supported-FCC624?logo=linux&logoColor=black" alt="Linux"> <img src="https://img.shields.io/badge/macOS-supported-000000?logo=apple&logoColor=white" alt="macOS"> <img src="https://img.shields.io/badge/.NET-10.0-512BD4?logo=dotnet&logoColor=white" alt=".NET 10"> 
 <img src="https://img.shields.io/github/license/mrsilver76/groupmachine?logo=gnu&logoColor=white" alt="GPL License"> <img src="https://img.shields.io/github/v/release/mrsilver76/groupmachine" alt="Latest release"> <img src="https://img.shields.io/github/stars/mrsilver76/groupmachine" alt="total stars"></p>
 
-_A cross-platform command-line tool (Windows, Linux, macOS) for grouping photos and videos into albums (folders) based on time and location changes.
-It can also name these albums using real-world place names, making them easier to browse._
+_A cross-platform command-line tool (Windows, Linux, macOS) for grouping photos and videos into albums (folders) based on time and location changes. It can also name these albums using real-world place names, making them easier to browse._
 
 ## 📚 Overview
 
@@ -19,7 +18,7 @@ GroupMachine can also use the GPS coordinates to name albums with real-world pla
 
 ## 🧰 Features
 
-- 💻 Runs on Windows, Linux and macOS across x86, x64 and ARM devices.
+- 💻 Runs on Windows, Linux and macOS across x64 and ARM devices.
 - 📂 Organises photos and videos into albums (folders) based on time and location.
 - 🗺️ Names albums using real-world place names with the GeoNames database.
 - 📍 Infers missing GPS locations from nearby media taken at a similar time.
@@ -36,10 +35,10 @@ GroupMachine is designed around the way people typically take photos and videos.
 
 GroupMachine uses this pattern to work out which content belongs together and organise it into albums:
 
-1. GroupMachine scans one or more folders and creates a list of all the photos and videos it finds. This could be multiple collections of photos/vidoes taken by different people and/or on different devices.
+1. GroupMachine scans one or more folders and creates a list of all the photos and videos it finds. This could be multiple collections of photos/videos taken by different people and/or on different devices.
 2. It examines each file to determine when and where it was taken. This information is normally taken from the metadata stored in the file. If the date, time or location is missing, GroupMachine can infer it from other nearby photos and videos where possible.
 3. The content is then ordered by the date and time it was taken.
-4. GroupMachine works through the content in chronological order, grouping together photos and videos that were taken close together in time and location. By default, content can be grouped when it is within 48 hours and 10 km of the surrounding content. When these boundaries are exceeded, a new group is started.
+4. GroupMachine works through the content in chronological order, grouping together photos and videos that were taken close together in time and location. By default, content can be grouped when it is within 48 hours and 10 km of the surrounding content. When these boundaries are reached, a new group is started.
 5. Each group becomes an album. GroupMachine creates a folder for each album and names it using the date range of the content. If a GeoNames database is provided, it can instead use the name of the place where the content was taken.
 6. Finally, GroupMachine moves, copies or links each photo and video into the folder for its album, depending on the selected options. Content with the same filename are checked for duplicates and renamed if they are different.
 
@@ -74,7 +73,7 @@ Each release includes the following files (`x.x.x` denotes the version number):
 
 GroupMachine does not use an installer on Windows, macOS or Linux. Download the appropriate file from the table above and run it from the command line.
 
-GroupMachine requires the [.NET 8 Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/8.0/runtime). Do not install the SDK, ASP.NET Core Runtime, or Desktop Runtime.
+GroupMachine requires the [.NET 10 Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/10.0/runtime). Do not install the SDK, ASP.NET Core Runtime, or Desktop Runtime.
 
 ### Windows users
 
@@ -99,7 +98,7 @@ GroupMachine requires the [.NET 8 Runtime](https://dotnet.microsoft.com/en-us/do
 ### Docker users
 
 - Use the `GroupMachine-x.x.x-linux-x64` binary inside the container.
-- Install the [.NET 8.0 Linux runtime](https://learn.microsoft.com/en-gb/dotnet/core/install/linux) inside the container or use a [.NET container image](https://learn.microsoft.com/en-gb/dotnet/core/docker/introduction#net-images).
+- Install the [.NET 10.0 Linux runtime](https://learn.microsoft.com/en-gb/dotnet/core/install/linux) inside the container or use a [.NET container image](https://learn.microsoft.com/en-gb/dotnet/core/docker/introduction#net-images).
 - Mount your photo folders into the container with appropriate read and write access.
 
 ### Platform support and testing
@@ -127,7 +126,7 @@ Explanation of options:
 - `"d:\Photos"`: Source folder containing your photos and videos
 - `-m`: Move files into the new album structure
 - `-r`: Search subfolders recursively
- - `-o "e:\My Album"`: Destination folder for the albums
+- `-o "e:\My Album"`: Destination folder for the albums
 
 ### Name albums by location using GeoNames
 
@@ -149,7 +148,7 @@ Explanation of options:
 
 This example shows how to customise the way GroupMachine creates albums. It changes the grouping thresholds to 24 hours and 50 km, uses ISO-8601 date formatting (`yyyy-MM-dd`) for folder names, skips video files, and creates links to files instead of copying them.
 
-Links avoid duplicating storage space by allowing multiple album folders to reference the same original files. When `-l` (`--link`) is used, GroupMachine will create hard links where possible, and automatically fall back to soft links when hard links cannot be created.
+Links avoid duplicating storage space by allowing multiple album folders to reference the same original files. When `-l` (`--link`) is used, GroupMachine will create hard links where possible, and automatically fall back to soft links when hard links cannot be created (for example when the destination is on a different drive). On Windows, creating soft links needs administrator rights or Developer Mode. Any file that can be linked neither way is reported as a failure.
 
 ```
 GroupMachine "d:\Photos" -r -o "d:\My Album" -t 24 -d 50 -f "yyyy-MM-dd" -nv -l
@@ -167,7 +166,7 @@ Explanation of options:
 
 ## 💻 Command line options
 
-GroupMachine is a command-line tool. Run it from a terminal or command prompt, supplying all options and arguments directly on the command line. Logs with detailed information are also written and you can find the log file location using `--help` (`-h`).
+GroupMachine is a command-line tool. Run it from a terminal or command prompt, supplying all options and arguments directly on the command line. Logs with detailed information are also written and you can find the log file location using `--help` (`-h`). Log files (`*.log`) not modified for more than 14 days are deleted automatically.
 
 ```
 GroupMachine [options] -o <folder> <mode> <source> [<source> ...]
@@ -201,39 +200,31 @@ GroupMachine [options] -o <folder> <mode> <source> [<source> ...]
 ### File selection
 
 - **`-r`, `--recursive`**  
-  Recursively scan all subfolders within the specified source folders.
+  Recursively scan all subfolders within the specified source folders. If the destination folder (`-o`) is inside a source folder, it is skipped, so the albums from an earlier run are never scanned again. Shortcuts and symbolic links that lead into the destination are not detected.
 
 - **`-nv`, `--no-video`**  
   Exclude videos (`.mp4`, `.mov` and `.m4v`) from scanning.
   
 - **`-np`, `--no-photo`**  
-  Exclude photos (`.jpg` and `.jpeg`) from scanning.
+  Exclude photos (`.jpg`, `.jpeg`, `.heic`, `.heif` and `.avif`) from scanning.
 
 - **`-df <date>`, `--date-from <date>`**  
-  Include only files taken after this date. Files *earlier* than this date will be ignored. You must supply the date (and optional time) in ISO 8601 format: `yyyy-mm-dd` or `yyyy-mm-dd hh:mm:ss`. If you don't provide a time then midnight will be assumed.
+  Include only files taken on or after this date. Files *earlier* than this date will be ignored. You must supply the date (and optional time) in ISO 8601 format: `yyyy-mm-dd` or `yyyy-mm-dd hh:mm:ss`. If you don't provide a time then midnight will be assumed.
 
  >[!TIP]
  >You can also use the special value `last` to continue processing from the last file processed in a previous run. This is useful
- >when you are incrementally grouping new photos without reprocessing everything.
+ >when you are incrementally grouping new photos without reprocessing everything. The date filter includes the start date itself, so a file dated exactly at the saved timestamp is included again. Files that were already processed are recognised as identical and skipped.
 
 - **`-dt <date>`, `--date-to <date>`**  
-  Include only files taken on or before this date. Files *later* than this date will be ignored. You must supply the date (and optional time) in ISO 8601 format: `yyyy-mm-dd` or `yyyy-mm-dd hh:mm:ss`. If you don't provide a time then midnight will be assumed.
+  Include only files taken before this date. Files on or after this date will be ignored. You must supply the date (and optional time) in ISO 8601 format: `yyyy-mm-dd` or `yyyy-mm-dd hh:mm:ss`. If you don't provide a time then midnight will be assumed.
 
  >[!TIP]
  >You can also use the special value `last` to continue up to the last processed file from a previous run. This is useful when limiting processing to a specific time window or when resuming partial groupings.
 
 - **`-xr` (`--exclude-recent`)**  
-  Exclude very recent files within the `-t` (`--time`) time threshold (default is 48 hours) when 
-  grouping into albums. This holds off processing new content until it’s clear that 
-  no additional photos or videos will be added to the same album.
+  Exclude very recent files within the `-t` (`--time`) time threshold (default is 48 hours) when grouping into albums. This holds off processing new content until it’s clear that no additional photos or videos will be added to the same album.
 
-  For example, imagine you take a series of photos in the evening. If you run 
-  GroupMachine immediately, it might create an album with just the first few photos. 
-  A couple of days later, running GroupMachine again would group the remaining photos 
-  from that evening into a new album, even though they logically belong with the 
-  album created on the previous run - since they were taken within the same `-t` (`--time`) timeframe. Using `-xr` (`--exclude-recent`) delays processing of the 
-  first set of files, ensuring that all photos are correctly grouped together in a 
-  single album once no further related content is expected.
+  For example, imagine you take a series of photos in the evening. If you run GroupMachine immediately, it might create an album with just the first few photos. A couple of days later, running GroupMachine again would group the remaining photos from that evening into a new album, even though they logically belong with the album created on the previous run - since they were taken within the same `-t` (`--time`) timeframe. Using `-xr` (`--exclude-recent`) delays processing of the first set of files, ensuring that all photos are correctly grouped together in a single album once no further related content is expected.
   
 >[!NOTE]
 >If you specify an end date and time with `-dt` (`--date-to`) that goes beyond the 
@@ -243,23 +234,25 @@ GroupMachine [options] -o <folder> <mode> <source> [<source> ...]
 ### Grouping logic
 
 - **`-d <number>`, `--distance <number>`**   
-  Distance threshold in kilometers. If two consecutive photos or videos are taken more than this distance apart, a new album is started. Set to `0` to disable distance-based grouping. If not supplied, the default is 10 km.
+  Distance threshold in kilometers. If two consecutive photos or videos are taken this distance or more apart, a new album is started. Set to `0` to disable distance-based grouping. If not supplied, the default is 10 km.
 
   In regions where towns and landmarks are more widely spaced, a larger distance than the default 10 km may produce better album names - for example, the United States, Canada, Australia and New Zealand.
 
 - **`-t <number>`, `--time <number>`**   
-  Time threshold in hours. If two consecutive photos or videos are taken more than this many hours apart, a new album is started. Set to `0` to disable time-based grouping. If not supplied, the default is 48 hours.
+  Time threshold in hours. If two consecutive photos or videos are taken this many hours or more apart, a new album is started. Set to `0` to disable time-based grouping. Fractions of an hour are allowed, so `-t 0.5` starts a new album after a gap of 30 minutes. If not supplied, the default is 48 hours.
+
+Numbers always use a full stop as the decimal point, whatever your region settings, so `-d 10.5` means ten and a half kilometres on every machine. A comma (`-d 10,5`) is rejected with an error.
 
 ### Album naming
 
 - **`-g <file>`, `--geocode <file>`**   
-  Full path to a [GeoNames database file](https://download.geonames.org/export/dump/) in `.txt` format. Providing this file enables automatic renaming of albums based on location data. You will need to manually decompress the `.zip` file provided by the GeoNames website before you can use it with GroupMachine.
+  Full path to a [GeoNames database file](https://download.geonames.org/export/dump/) in `.txt` format. Providing this file enables automatic renaming of albums based on location data. If none of the photos and videos have GPS data, the file is not loaded and albums are named using dates. You will need to manually decompress the `.zip` file provided by the GeoNames website before you can use it with GroupMachine.
 
 >[!TIP]
->For best performance, store the [GeoNames database file](https://www.geonames.org/export/) on a local SSD. Loading it from a network share, USB drive, or HDD can be much slower.
+>For best performance, store the [GeoNames database file](https://download.geonames.org/export/dump/) on a local SSD. Loading it from a network share, USB drive, or HDD can be much slower.
 
 - **`-f <format>`, `--format <format>`**   
-  Date format used for album folder names that use dates. This follows the [.NET DateTime format syntax](#datetime-format-syntax). The default is `dd MMM yyyy` (e.g., _"20 Jul 2025"_). Used when no GeoNames data is provided or no location can be determined.
+  Date format used for album folder names that use dates. This follows the [.NET DateTime format syntax](#datetime-format-syntax). The default is `dd MMM yyyy` (e.g., _"20 Jul 2025"_). Used when no GeoNames data is provided or no location can be determined. A `/` or `\` (on Windows) in the result creates sub-folders, for example `yyyy/MM` gives `2025/07`. Note that `/` stands for the date separator of your system's culture, so on some systems it produces `.` instead; to always get a sub-folder, write it in quotes: `yyyy'/'MM`. GroupMachine refuses a format whose result cannot be used as a folder name (for example `HH:mm`, as `:` is not allowed); put such characters in quotes or leave them out.
 
 - **`-p <number>`, `--precision <number>`**   
   Defines how detailed the location names are when GroupMachine generates album titles. Lower levels produce broader, more general location names, while higher levels allow more specific locations to be considered.
@@ -286,13 +279,13 @@ GroupMachine [options] -o <folder> <mode> <source> [<source> ...]
   The list of spot features is fixed and cannot be changed.
   
 - **`-a <format>`, `--append <format>`**  
-  Date format to append to album folder names that use locations. Useful to distinguish multiple visits to the same location. Dates are appended within brackets - e.g. using `MMM yyyy` will produce "_Paris, Boulogne-Billancourt, and Saint-Denis (Apr 2025)_". Dates are defined using the [.NET DateTime format syntax](#datetime-format-syntax).
+  Date format to append to album folder names that use locations. Useful to distinguish multiple visits to the same location. Dates are appended within brackets - e.g. using `MMM yyyy` will produce "_Paris, Boulogne-Billancourt, and Saint-Denis (Apr 2025)_". Dates are defined using the [.NET DateTime format syntax](#datetime-format-syntax). Unlike `-f`, the result cannot contain `/` or `\`, as the date is part of the album name, and GroupMachine refuses a format whose result cannot be used in a folder name.
 
- - **`-nr`, `--no-range`**  
+- **`-nr`, `--no-range`**  
   Don't use a date range in album titles. By default, GroupMachine adds a date range (e.g. _"12 Jun 2025 – 14 Jun 2025"_, using the format defined by `-f`, `--format`) when an album spans multiple days. With this option enabled, album names always use the date of the first item in the group, even if later items fall on different days.
 
-- **`-np`, `--no-part`**  
-  Don't add part numbers to album titles. Normally, if multiple albums form on the same day, date range or in the same location (e.g. due to the distance threshold being exceeded), GroupMachine appends part numbers to distinguish them (e.g. _"Paris (part 2)"_). With this option enabled, part numbers are omitted and such groups are merged into a single album.
+- **`-npa`, `--no-part`**  
+  Don't add part numbers to album titles. Normally, if multiple albums form on the same day, date range or in the same location (e.g. due to the distance threshold being reached), GroupMachine appends part numbers to distinguish them (e.g. _"Paris (part 2)"_). With this option enabled, part numbers are omitted and such groups are merged into a single album.
 
 >[!TIP]
 >If you regularly visit the same locations at different times of the year and want to keep those visits separate, consider appending the date, month, or year to album names using the `-a` (`--append`) option.
@@ -311,19 +304,23 @@ Below are a few examples of using the prefix option to modify album names and/or
 |`-pa "<yyyy>/"`|`2025/5 Apr 2025 - 6 Apr 2025`|`2025/Paris, Boulogne-Billancourt, and Saint-Denis`|Creates a year subfolder.|
 |`-pa "<yyyy>/<MM>_"`|`2025/04_5 Apr 2025 - 6 Apr 2025`|`2025/04_Paris, Boulogne-Billancourt, and Saint-Denis`|As above, but also month prefix on album name.|
 |`-pa "Year <yyyy>/<MMMM>/"`|`Year 2025/April/5 Apr 2025 - 6 Apr 2025`|`Year 2025/April/Paris, Boulogne-Billancourt, and Saint-Denis`|Deeper nesting folders.|
-|`-pa "<yyyy>\<MMM>- "`|`2025\Apr- 5 Apr 2025 - 6 Apr 2025`|`2025\Apr- Paris, Boulogne-Billancourt, and Saint-Denis`|Windows path seperator also supported.|
-|`-pa "<yyyy>"`|`20255 Apr 2025 - 6 Apr 2025`|`2025Paris, Boulogne-Billancourt, and Saint-Denis`|⚠️ **No trailing `/` or `/` means prefix not folder.**|
+|`-pa "<yyyy>\<MMM>- "`|`2025\Apr- 5 Apr 2025 - 6 Apr 2025`|`2025\Apr- Paris, Boulogne-Billancourt, and Saint-Denis`|Windows path separator. Not supported on Linux or macOS (see below).|
+|`-pa "<yyyy>"`|`20255 Apr 2025 - 6 Apr 2025`|`2025Paris, Boulogne-Billancourt, and Saint-Denis`|⚠️ **No trailing `/` (or `\` on Windows) means prefix not folder.**|
 
 >[!CAUTION]
 > - If you don’t include a trailing space in your prefix, the album name will run directly after your text.  
-> - If you are creating sub-folders, the prefix must end with `/` (or `\` on Windows) otherwise the text will be added to the folder name instead of making a new folder.
+> - If you are creating sub-folders, the prefix must end with `/` (or `\` on Windows) otherwise the text will be added to the folder name instead of making a new folder.  
+> - On Linux and macOS, `\` is an ordinary character in a file name, not a path separator. In `-pa`, `-a` and `-f` it becomes part of the album folder name and does not create a sub-folder. Use `/` on those systems.
 
 - **`-u`, `--unique`**  
-  Always create new, unique albums. By default (and when using locations), GroupMachine may place photos into an existing folder if the album name matches. This can cause conflicts if you have two albums with the same name taken at different times. Using `-u` (`--unique`) forces a new folder to be created on each run. New folders use the same name with a numeric suffix such as `(1)`, `(2)`, and so on.
+  Always create new, unique albums. By default (and when using locations), GroupMachine may place photos into an existing folder if the album name matches. This can cause conflicts if you have two albums with the same name taken at different times. Using `-u` (`--unique`) forces a new folder to be created on each run, and also keeps apart albums with the same name within a single run (consecutive ones still become `(part 2)` and so on, unless `-npa` is given). New folders use the same name with a numeric suffix such as `(1)`, `(2)`, and so on.
 
   You can also use `-pa` (`--prefix-album`) and/or `-a` (`--append`) to change the album name by adding extra text. Both options can make an album title unique without relying on numeric suffixes.
 
 ### Others
+
+- **`-nd`, `--no-duplicate`**  
+  Does not perform duplicate checking within an album. By default, GroupMachine will remove duplicates from the same album (as calculated by their SHA hash) keeping only the shortest file name (so `IMG_1234.JPG` is preferred over `IMG_1234 (1).JPG`). This option can turn off this checking. See [GROUPING.md](GROUPING.md) for more details.
 
 - **`-nc`, `--no-check`**  
   Disables GitHub version checks for GroupMachine.
@@ -331,13 +328,16 @@ Below are a few examples of using the prefix option to modify album names and/or
   Version checks occur at most once every 7 days. GroupMachine connects only to [this URL](https://api.github.com/repos/mrsilver76/groupmachine/releases/latest) to retrieve version information. No data about you or your photo/video library is shared with the author or GitHub - you can verify this yourself by reviewing `GitHubVersionChecker.cs`
 
 - **`-ha <type>`, `--hash-algo <type>`**  
-  Select the hashing algorithm for duplicate detection. By default, GroupMachine uses CRC64-ECMA-FAST, a very fast 64-bit checksum that reads only the first 64 KiB of each file. This is extremely efficient for spotting duplicates in large collections. You can override this with:
+  Select the hashing algorithm to use when detecting duplicates prior to a file copy/move. By default, GroupMachine uses CRC64-ECMA-FAST, a very fast 64-bit checksum that reads only the first 64 KiB of each file. This is extremely efficient for spotting duplicates in large collections. You can override this with:
 
   -  `md5` - Well-known and widely supported. Reads the entire file, so it is slower than CRC64-ECMA-FAST, but more accurate for full-file deduplication.
-  -  `sha` - Strong cryptographic hash. Slowest option, but provides maximum certainty when comparing full files. GroupMachine automatically chooses SHA256 on 32-bit systems and SHA512 on 64-bit systems.
+  -  `sha` - Strong cryptographic hash. Slowest option, but provides maximum certainty when comparing full files. GroupMachine automatically chooses SHA512 on 64-bit systems and SHA256 on 32-bit systems.
+
+> [!NOTE]
+> Duplicate detection of content within the same album always uses SHA512 on 64-bit systems and SHA256 on 32-bit systems, irrespective of the `-ha` (`--hash-algo`) option.
 
 - **`-mp <number>`**, **`--max-parallel <number>`**  
-   Controls how many files are processed at the same time during copying, moving, or linking. By default, GroupMachine automatically chooses a safe number of parallel tasks based on your CPU and storage type. If you experience crashes, performance or stability issues, try reducing the number of parallel tasks. Use `-h` (`--help`) to see the default value for your system.
+   Controls how many files are processed at the same time during copying, moving, or linking. The default is `4`. If a slow or unreliable destination (such as a NAS) has crashes, performance or stability issues, try a lower number such as `1` or `2`. A fast destination may do better with a higher number - but it's not recommended to go above `8`.
 
 - **`/?`. `-h`, `--help`**  
   Displays the full help text with all available options, credits and the location of the log files.

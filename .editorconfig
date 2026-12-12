@@ -1,4 +1,9 @@
-﻿[*.cs]
+﻿root = true
+
+[*]
+end_of_line = crlf
+
+[*.cs]
 
 # IDE0079: Remove unnecessary suppression
 dotnet_diagnostic.IDE0079.severity = silent

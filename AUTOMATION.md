@@ -19,6 +19,8 @@ This tells GroupMachine to continue processing from the last file processed duri
 
 The last processed date is stored in GroupMachine's `settings.ini` file. The location of this file is shown when you run `-h` (`--help`). It is normally located in the parent folder of the log files.
 
+If any file fails to be copied, moved or linked, the last processed date is not updated. The next `-df last` run will then try those files again (files that were already processed are recognised as identical and skipped). For the same reason, the date filter includes the saved timestamp itself, so a file dated exactly at that moment is looked at again and skipped if it was already processed.
+
 This also means that the `settings.ini` file should be retained between runs. If it is deleted or reset, GroupMachine will no longer have the previous run's date available for incremental processing.
 
 ## Allowing recent photos to settle
@@ -62,7 +64,7 @@ If you use GroupMachine's location based album naming, make sure the GeoNames da
 
 GroupMachine uses the database to turn GPS coordinates extracted from the media into place names. Updating the database periodically can therefore improve the place names available for newly processed photos.
 
-See the location based album naming documentation for details on configuring GeoNames and controlling the precision used when selecting place names.
+See [ALBUM-NAMES.md](ALBUM-NAMES.md) for details on configuring GeoNames and controlling the precision used when selecting place names.
 
 ## Cloud download tools
 
@@ -114,6 +116,10 @@ groupmachine <source> -o <output> -df last -xr -pa "<yyyy>/<MM>-<dd> "
 The downloader and GroupMachine can then be run from a scheduled task, cron job, shell script or other automation system.
 
 The important part is that the same GroupMachine configuration and `settings.ini` are retained between runs so that incremental processing can continue from the previous run.
+
+## Exit codes
+
+GroupMachine exits with `0` when the run succeeded, including when there was nothing to do (for example no files matched `-df last`), and with `1` when there was a problem: a usage error, a destination folder that could not be created, no places in the GeoNames database near your media, or one or more files that could not be copied, moved or linked. When files fail, the last processed timestamp is not updated, so the next `-df last` run tries them again. A script or scheduler can test for a non-zero exit code to detect a problem.
 
 ## Important considerations
 

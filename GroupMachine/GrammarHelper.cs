@@ -1,6 +1,6 @@
 ﻿/*
  * GroupMachine - Groups photos and videos into albums (folders) based on time & location changes.
- * Copyright (c) 2025-2026 Richard Lawrence
+ * Copyright (c) 2025 Richard Lawrence
  * http://github.com/mrsilver76/groupmachine/
  *
  * This program is free software: you can redistribute it and/or modify
@@ -14,50 +14,49 @@
  * GNU General Public License for more details.
  *
  * You should have received a copy of the GNU General Public License
- * along with this Options.  If not, see <https://www.gnu.org/licenses/>.
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
 namespace GroupMachine
 {
     /// <summary>
-    /// Provides utility methods for handling grammar-related tasks, such as pluralizing words and formatting lists with
-    /// proper conjunctions.
+    /// Pluralises words and formats lists with a conjunction before the last item.
     /// </summary>
-    /// <remarks>This class is designed to assist with common grammar-related operations, such as generating
-    /// pluralized strings based on a count and formatting lists into human-readable strings.</remarks>
     internal sealed class GrammarHelper
     {
         /// <summary>
         /// Pluralises a string based on the number provided.
         /// </summary>
-        /// <param name="number"></param>
-        /// <param name="singular"></param>
-        /// <param name="plural"></param>
-        /// <returns></returns>
+        /// <param name="number">The count.</param>
+        /// <param name="singular">The word to use when the count is 1.</param>
+        /// <param name="plural">The word to use for any other count.</param>
+        /// <returns>The count followed by the right word, for example "1 file" or "1,234 files".</returns>
         public static string Pluralise(int number, string singular, string plural)
         {
-            return number == 1 ? $"{number} {singular}" : $"{number:N0} {plural}";
+            if (number == 1)
+                return $"{number} {singular}";
+
+            return $"{number:N0} {plural}";
         }
 
         /// <summary>
-        /// Given a list of items, sanitises them for folder names and formats them into a string with commas
-        /// and "and" for the last item.
+        /// Cleans the names for use in a folder name and joins them with commas and "and" before the last one.
         /// </summary>
-        /// <param name="items"></param>
-        /// <returns></returns>
+        /// <param name="items">The names to join.</param>
+        /// <returns>The joined names, for example "A, B, and C". Empty if there are none.</returns>
         public static string FormatListWithAnd(List<string> items)
         {
-            var sanitized = items
-                .Select(MediaProcessor.SanitizeForFolderName)
+            var sanitised = items
+                .Select(MediaProcessor.SanitiseForFolderName)
                 .Where(s => !string.IsNullOrWhiteSpace(s))
                 .ToList();
 
-            return sanitized.Count switch
+            return sanitised.Count switch
             {
                 0 => string.Empty,
-                1 => sanitized[0],
-                2 => $"{sanitized[0]} and {sanitized[1]}",
-                _ => string.Join(", ", sanitized.Take(sanitized.Count - 1)) + ", and " + sanitized.Last()  // Use oxford comma to avoid ambiguity, especially for non-English languages
+                1 => sanitised[0],
+                2 => $"{sanitised[0]} and {sanitised[1]}",
+                _ => string.Join(", ", sanitised.Take(sanitised.Count - 1)) + ", and " + sanitised.Last()  // Use oxford comma to avoid ambiguity, especially for non-English languages
             };
         }
     }

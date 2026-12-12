@@ -14,89 +14,116 @@
  * GNU General Public License for more details.
  *
  * You should have received a copy of the GNU General Public License
- * along with this Options.  If not, see <https://www.gnu.org/licenses/>.
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
 namespace GroupMachine
 {
     /// <summary>
-    /// Represents the main entry point for the application, orchestrating the initialization, configuration, and
-    /// execution of the media processing workflow.
+    /// The entry point of the application. Loads the settings, parses the command line, scans for media files,
+    /// groups them into albums (named from a GeoNames database if one is given) and organises them into album
+    /// folders. The exit code is 0 on success and 1 if a critical step, such as creating the album folders, fails.
     /// </summary>
-    /// <remarks>This class is responsible for initializing application-wide settings, parsing command-line
-    /// arguments, and coordinating the sequence of operations required to process media files. It performs tasks such
-    /// as loading configuration data, scanning media folders, building albums, and organizing media into album folders.
-    /// Additionally, it handles optional location-based enrichment if a GeoNames database is provided. <para> The
-    /// application exits with a non-zero status code if critical operations, such as creating album folders, fail.
-    /// </para></remarks>
     internal sealed class Program
     {
         /// <summary>
-        /// Main entry point for the application.
+        /// Runs the whole process, from reading the command line to organising the files.
         /// </summary>
-        static void Main(string[] args)
+        /// <param name="args">The command-line arguments.</param>
+        /// <returns>0 on success, or 1 if the run failed.</returns>
+        static int Main(string[] args)
         {
             Console.OutputEncoding = System.Text.Encoding.UTF8;
 
-            // Initialize logging and parse command line arguments
-            Logger.Initialise(Path.Combine(Globals.AppDataPath, "Logs"));
+            // Initialise logging first, so that anything that goes wrong afterwards is recorded
+            string logFolder = Path.Combine(Globals.AppDataPath, "Logs");
+            try
+            {
+                Logger.Initialise(logFolder);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"ERROR: Cannot open the log file in '{logFolder}': {ex.Message}");
+                return 1;
+            }
+
             Logger.Write("GroupMachine started.", true);
 
-            CommandLineParser.ParseArguments(args);
-
-            // Display a header with some setting information
-            ConsoleOutput.ShowHeader();
-
-            // Get the timestamp of the last processed file
-            Globals.GetLastProcessedTimestamp();
-
-            // Start processing photo and videos
-            MediaScanner.ScanFolders();
-
-            // Load geonames database if specified and enrich the data
-            if (!string.IsNullOrEmpty(Globals.GeonamesDatabase) && File.Exists(Globals.GeonamesDatabase))
+            try
             {
-                Globals.GeoNamesLookup = new GeoNamesLookup();
-                Globals.GeoNamesLookup.LoadFromFile(Globals.GeonamesDatabase);
-                // Now enrich the location data
-                MediaScanner.EnrichLocations();
-            }
-            else
-            {
-                Globals.GeoNamesLookup = null;
-                Logger.Write("No GeoNames database found; location-based album naming disabled.", true);
-            }
+                // Get the timestamp of the last processed file (used by "-df last" and "-dt last")
+                Globals.GetLastProcessedTimestamp();
 
-            // Impute missing/invalid location data
-            MediaMetadataExtractor.ImputeMissingLocationData();
+                // Parse command line arguments and set global settings accordingly
+                CommandLineParser.ParseArguments(args);
 
-            // Build the albums based on the scanned media
-            AlbumManager.BuildAlbums();
+                // Display a header with some setting information
+                ConsoleOutput.ShowHeader();
 
-            // If in test mode, log a simulation preview and exit
-            if (Globals.CurrentOperationMode == Globals.OperationMode.Simulation)
-            {
-                MediaProcessor.LogSimulationPreview();
-            }
-            else  // not in test mode
-            {
-                // Create the album folders based on the unique album names
-                if (!MediaProcessor.CreateAlbumFolders())
+                // Start processing photo and videos
+                if (!MediaScanner.ScanFolders())
+                    return 0;
+
+                // Name albums by location, unless no GeoNames database was given or no file has usable GPS data
+                if (string.IsNullOrEmpty(Globals.GeonamesDatabase))
+                    Logger.Write("No GeoNames database found; location-based album naming disabled.", true);
+                else if (!Globals.ImageMetadataList.Any(x => x.HasLocation))
+                    Logger.Write("No GPS data found in any photo or video; location-based album naming disabled.");
+                else
                 {
-                    Logger.Write("Failed to create one or more album folders. Exiting.");
-                    Environment.Exit(1);
+                    Globals.GeoNamesLookup = new GeoNamesLookup();
+                    if (!Globals.GeoNamesLookup.LoadFromFile(Globals.GeonamesDatabase))
+                        return 1;
+
+                    // Now enrich the location data
+                    MediaScanner.EnrichLocations();
                 }
 
-                // Move or copy the items to their respective album folders
-                MediaProcessor.ProcessMedia();
+                // Impute missing/invalid location data
+                MediaMetadataExtractor.ImputeMissingLocationData();
+
+                // Build the albums based on the scanned media
+                AlbumManager.BuildAlbums();
+
+                // Number of files that failed to process (always 0 in simulation mode)
+                int failures = 0;
+
+                // In simulation mode, log a preview of what would happen
+                if (Globals.CurrentOperationMode == Globals.OperationMode.Simulation)
+                    MediaProcessor.LogSimulationPreview();
+                else  // not simulating
+                {
+                    // Create the album folders based on the unique album names
+                    if (!MediaProcessor.CreateAlbumFolders())
+                    {
+                        Logger.Write("Failed to create one or more album folders. Exiting.");
+                        return 1;
+                    }
+
+                    // Move or copy the items to their respective album folders
+                    failures = MediaProcessor.ProcessMedia();
+                }
+
+                // Report that we're finished
+                Logger.Write("GroupMachine finished.");
+
+                // Check for updates
+                ConsoleOutput.CheckLatestRelease();
+
+                // Exit with 1 if any file failed. This allows batch files to detect failures.
+                if (failures > 0)
+                    return 1;
+
+                // Everything succeeded, exit with 0
+                return 0;
             }
-
-            // Report that we're finished
-            Logger.Write("GroupMachine finished.");
-
-            // Check for updates
-            ConsoleOutput.CheckLatestRelease();
-            Environment.Exit(0);
+            catch (Exception ex)
+            {
+                // The log is the only record of a scheduled run, so say what happened and fail
+                Logger.Write($"ERROR: Unexpected failure: {ex.Message} (details are in the log: {Logger.LogFilePath})");
+                Logger.Write($"Unexpected failure details: {ex}", true);
+                return 1;
+            }
         }
     }
 }

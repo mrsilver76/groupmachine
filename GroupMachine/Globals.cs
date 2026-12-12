@@ -1,6 +1,6 @@
 ﻿/*
  * GroupMachine - Groups photos and videos into albums (folders) based on time & location changes.
- * Copyright (c) 2025-2026 Richard Lawrence
+ * Copyright (c) 2025 Richard Lawrence
  * http://github.com/mrsilver76/groupmachine/
  *
  * This program is free software: you can redistribute it and/or modify
@@ -14,7 +14,7 @@
  * GNU General Public License for more details.
  *
  * You should have received a copy of the GNU General Public License
- * along with this Options.  If not, see <https://www.gnu.org/licenses/>.
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
 using IniParser;
@@ -25,18 +25,22 @@ using System.Reflection;
 
 namespace GroupMachine
 {
+    /// <summary>
+    /// Settings and shared state used by every stage of the pipeline: the user's options, the defaults,
+    /// the list of media files and the paths used for logging and saved settings.
+    /// </summary>
     internal sealed class Globals
     {
-        /// <summary>
-        /// Class containing metadata for a single image or video file.
-        /// </summary>
         /// <summary>
         /// Metadata describing a photo or video file.
         /// </summary>
         internal sealed class ImageMetadata
         {
             /// <summary>Full path to the media file.</summary>
-            public string FileName { get; set; } = string.Empty;
+            public required string FileName { get; set; }
+
+            /// <summary>Size of the media file in bytes (0 if it could not be read), used for progress reporting.</summary>
+            public long FileSize { get; set; }
 
             /// <summary>Date and time the media was created (taken or recorded).</summary>
             public DateTime DateCreated { get; set; }
@@ -46,6 +50,20 @@ namespace GroupMachine
 
             /// <summary>Longitude of the location where the media was captured (if available).</summary>
             public double Longitude { get; set; }
+
+            /// <summary>Returns True if the media has a location.</summary>
+            public bool HasLocation
+            {
+                get
+                {
+                    // Technically (0,0) is in the Gulf of Guinea, but I'm pretty confident that no-one
+                    // is going to be taking photos or videos there.
+                    if (Latitude == 0 && Longitude == 0)
+                        return false;
+                    else
+                        return true;
+                }
+            }
 
             /// <summary>Unique identifier for the album this media belongs to.</summary>
             public int AlbumID { get; set; }
@@ -58,10 +76,16 @@ namespace GroupMachine
 
             /// <summary>Human-readable location name (via GeoNames lookup if available).</summary>
             public string? LocationName { get; set; }
+
+            /// <summary>SHA hash of the whole file. Only worked out for files that share an album and size with another file, otherwise null.</summary>
+            public byte[]? HashSHA { get; set; }
+
+            /// <summary>True if this file is identical to another file in the same album, so it is dropped from the list.</summary>
+            public bool IsDuplicate { get; set; }
         }
 
         /// <summary>
-        /// Defines how files are copied or linked to the destination folder.
+        /// How files reach the destination folder.
         /// </summary>
         internal enum OperationMode
         {
@@ -82,15 +106,15 @@ namespace GroupMachine
         }
 
         /// <summary>
-        /// Defines the hashing algorithm used for duplicate detection.
+        /// The hashing algorithm used to detect duplicates.
         /// </summary>
         internal enum HashMode
         {
-            /// <summary>Use CRC64, which is fast but less reliable for duplicate detection.</summary>
+            /// <summary>CRC64: the fastest, but the least reliable.</summary>
             CRC,
-            /// <summary>Use MD5, which is a good balance of speed and reliability for duplicate detection.</summary>
+            /// <summary>MD5: slower than CRC64 and more reliable.</summary>
             MD5,
-            /// <summary>Use SHA256 (32-bit) or SHA512 (64-bit), which offers cryptographic strength but is slower.</summary>
+            /// <summary>SHA-256, or SHA-512 on 64-bit platforms: the slowest and the most reliable.</summary>
             SHA
         }
 
@@ -155,12 +179,18 @@ namespace GroupMachine
         /// <summary>If true, albums will not be assigned a name that conflicts with a folder that already exists</summary>
         public static bool AvoidExistingFolders { get; set; }
 
-        /// <summary> Maximum number of parallel tasks to use when processing files. Set to 1 for single-threaded operation
-        /// and 0 to allow the system to decide.</summary>
-        public static int MaxParallel { get; set; } = -2;  // Use -2 as default to indicate "not set by user" 
+        /// <summary>Number of parallel copy, move or link tasks used when -mp is not given.</summary>
+        public const int DefaultMaxParallel = 4;
+
+        /// <summary> Maximum number of parallel tasks to use when processing files. Anything less than 1 is set to
+        /// 1 (single-threaded). Default of -2 means -mp was not given, so DefaultMaxParallel is used.</summary>
+        public static int MaxParallel { get; set; } = -2;
 
         /// <summary>Type of hashing algorithm to use for duplicate detection.</summary>
         public static HashMode DuplicateCheckMode { get; set; } = HashMode.CRC;
+
+        /// <summary>If true, files that are identical to another file in the same album are kept instead of being removed.</summary>
+        public static bool NoDuplicateCheck { get; set; }
 
         #endregion
 
@@ -172,15 +202,15 @@ namespace GroupMachine
         public static Version ProgramVersion { get; set; } = Assembly.GetExecutingAssembly().GetName().Version!;
 
         /// <summary>Path to the application data folder.</summary>
-        public static string AppDataPath { get; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GroupMachine");
-
+        public static string AppDataPath { get; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.Create), "GroupMachine");
+        
         /// <summary>GeoNames lookup instance for resolving location names.</summary>
         public static GeoNamesLookup? GeoNamesLookup { get; set; }
 
         /// <summary>Locks to prevent multiple threads writing to the same destination path simultaneously.</summary>
         public static readonly ConcurrentDictionary<string, object> PathLocks = new();
 
-        /// <summary>Total bytes of media files to process, used for progress reporting.</summary>
+        /// <summary>Total bytes of all discovered media files (before the date filter), used for progress reporting during the metadata scan.</summary>
         public static long TotalFileBytesToProcess { get; set; }
 
         /// <summary>
@@ -254,15 +284,15 @@ namespace GroupMachine
         /// <summary>
         /// Saves the last processed timestamp to the settings INI file in ISO 8601 format.
         /// </summary>
-        /// <param name="timestamp"></param>
+        /// <param name="timestamp">The creation date of the newest file processed.</param>
         public static void SaveLastProcessedTimestamp(DateTime timestamp)
         {
             string iniFile = Path.Combine(Globals.AppDataPath, "settings.ini");
             var parser = new FileIniDataParser();
 
-            IniData data = File.Exists(iniFile)
-                ? parser.ReadFile(iniFile)
-                : new IniData();
+            IniData data = new();
+            if (File.Exists(iniFile))
+                data = parser.ReadFile(iniFile);
 
             // Always save in unambiguous ISO format
             data["LastProcessed"]["Timestamp"] = timestamp.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);

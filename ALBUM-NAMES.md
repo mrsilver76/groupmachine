@@ -8,7 +8,7 @@ For example
 
 You can optionally provide a free [GeoNames](https://www.geonames.org/) database to create more useful names based on where the content was taken. An album might then be named
 
-`Le Marais, Montmartre and Latin Quarter`
+`Le Marais, Montmartre, and Latin Quarter`
 
 This is particularly useful for holidays and days out, where the places you visited are often more useful than the dates alone.
 
@@ -39,7 +39,7 @@ Places are considered in the order they first appear in the album. If more than 
 
 For example, a four day trip might produce
 
-`Le Marais, Montmartre and Latin Quarter`
+`Le Marais, Montmartre, and Latin Quarter`
 
 rather than
 
@@ -59,7 +59,7 @@ You can use `-a` (`--append`) to add a date to the end of the album name. For ex
 
 would produce
 
-`Le Marais, Montmartre and Latin Quarter (April 2025)`
+`Le Marais, Montmartre, and Latin Quarter (April 2025)`
 
 This is useful when you want to keep albums from different trips separate while still giving them meaningful names.
 
@@ -86,3 +86,5 @@ For example
 ```
 
 The GeoNames database is optional. Without it, GroupMachine will continue to create albums using date ranges.
+
+If none of your photos and videos have GPS information, GroupMachine does not load the GeoNames database and creates albums using date ranges instead.
